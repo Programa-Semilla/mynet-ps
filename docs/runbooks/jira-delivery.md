@@ -5,13 +5,13 @@ algo no se disparó. La convención corta vive en `CLAUDE.md` («Feature workflo
 
 ## Qué se refleja y cómo
 
-| Qué | Ticket | Quién lo crea | Dónde queda la clave |
-|---|---|---|---|
-| El spec | Epic `<NNN> <nombre>` | `scripts/jira-plan.sh` (hook `after_tasks`) | `**Jira**: RS-n` bajo `**Feature Branch**` de `spec.md` y en `## Jira` de `tasks.md` |
-| Cada historia de usuario | Story (título del spec, en español) | ídem | ` [RS-n]` al final de su encabezado `### User Story N - …` |
-| Fases transversales (Phase 0, Setup, Foundational, Polish) | Story extra «Fundaciones y cierre» | ídem | `**Fundaciones y cierre**: RS-n` en `## Jira` de `tasks.md` |
-| Cada fase de `tasks.md` | Subtask `Fase N: <título>` bajo su historia (o bajo «Fundaciones y cierre») | ídem | ` [RS-n]` al final de su encabezado `## Phase N: …` |
-| Defecto de QA | Bug | `scripts/qa-jira-bug.sh` | `jira_issue` del defecto |
+| Qué                                                        | Ticket                                                                      | Quién lo crea                               | Dónde queda la clave                                                                 |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------ |
+| El spec                                                    | Epic `<NNN> <nombre>`                                                       | `scripts/jira-plan.sh` (hook `after_tasks`) | `**Jira**: RS-n` bajo `**Feature Branch**` de `spec.md` y en `## Jira` de `tasks.md` |
+| Cada historia de usuario                                   | Story (título del spec, en español)                                         | ídem                                        | ` [RS-n]` al final de su encabezado `### User Story N - …`                           |
+| Fases transversales (Phase 0, Setup, Foundational, Polish) | Story extra «Fundaciones y cierre»                                          | ídem                                        | `**Fundaciones y cierre**: RS-n` en `## Jira` de `tasks.md`                          |
+| Cada fase de `tasks.md`                                    | Subtask `Fase N: <título>` bajo su historia (o bajo «Fundaciones y cierre») | ídem                                        | ` [RS-n]` al final de su encabezado `## Phase N: …`                                  |
+| Defecto de QA                                              | Bug                                                                         | `scripts/qa-jira-bug.sh`                    | `jira_issue` del defecto                                                             |
 
 Nunca un ticket por tarea `T###` ni por chore. Etiquetas de cada ticket: `spec-<NNN>`, el directorio del spec y `mynet`;
 la prioridad P1/P2/P3 va en la descripción y en la etiqueta `p1`/`p2`/`p3` (RS no tiene el campo Priority en sus pantallas).
@@ -20,13 +20,13 @@ cabecera de `scripts/jira-plan.sh`.
 
 Las etapas avanzan con `scripts/jira-sync.sh stage <etapa> RS-n…` (solo hacia delante, con rollup a historia y épica):
 
-| Etapa | Cuándo | Quién |
-|---|---|---|
-| `in-progress` | empieza la rama o la fase | el agente de fase, a mano (`tasks.md` «## Jira») |
-| `in-review` | se abre el PR hacia `develop` (no en borrador) | `.github/workflows/jira-pr.yml` |
-| `en-develop` | se fusiona en `develop` | `.github/workflows/jira-pr.yml` |
-| `qa-ok` | la fila de QA de la funcionalidad queda Done | la sesión que cierra la fila (`/speckit-qa-roadmap-register` Step 8, `/qa-watch-bugfix`) |
-| `en-main`, `produccion` | merge a `main` y despliegue con humo correcto | manual por ahora: `jira-sync.sh stage en-main`, `produccion` (el despliegue de MyNet, `verify.yml`, aún no llama a Jira) |
+| Etapa                   | Cuándo                                         | Quién                                                                                                                    |
+| ----------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `in-progress`           | empieza la rama o la fase                      | el agente de fase, a mano (`tasks.md` «## Jira»)                                                                         |
+| `in-review`             | se abre el PR hacia `develop` (no en borrador) | `.github/workflows/jira-pr.yml`                                                                                          |
+| `en-develop`            | se fusiona en `develop`                        | `.github/workflows/jira-pr.yml`                                                                                          |
+| `qa-ok`                 | la fila de QA de la funcionalidad queda Done   | la sesión que cierra la fila (`/speckit-qa-roadmap-register` Step 8, `/qa-watch-bugfix`)                                 |
+| `en-main`, `produccion` | merge a `main` y despliegue con humo correcto  | manual por ahora: `jira-sync.sh stage en-main`, `produccion` (el despliegue de MyNet, `verify.yml`, aún no llama a Jira) |
 
 `jira-pr.yml` toma las claves del **título** del PR: sin `RS-n` en el título no hay reflejo. Un PR de una fase lleva las
 claves de la fase y de su historia; el squash las propaga a `develop` y `main`, y de ahí se toman al desplegar.
@@ -34,7 +34,7 @@ claves de la fase y de su historia; el squash las propaga a `develop` y `main`, 
 ## Cómo se dispara solo (y por qué puede no hacerlo)
 
 1. `/speckit-tasks` termina → hook `after_tasks` `speckit.jira.plan` (skill `/speckit-jira-plan`) → `scripts/jira-plan.sh
-   <spec> --apply` y un commit `docs(jira): claves de Jira del spec <NNN>` en la rama de la funcionalidad (sin push).
+<spec> --apply` y un commit `docs(jira): claves de Jira del spec <NNN>` en la rama de la funcionalidad (sin push).
 2. El hook está registrado en `.specify/extensions.yml`, que está en git pero spec-kit/spex regeneran en cada
    refresco. Por eso existe `scripts/register-project-hooks.sh`:
    - `bash scripts/register-project-hooks.sh --check` al empezar una funcionalidad y en cada worktree nuevo: informa si faltan el
@@ -78,11 +78,11 @@ Las claves de un spec: `grep -hE '^#{2,3} .*\[RS-[0-9]+\]' specs/<NNN-nombre>/sp
 
 `jira-pr.yml` usa los mismos nombres. Sin ellos se omiten sin fallar:
 
-| Nombre | Tipo | Valor |
-|---|---|---|
-| `JIRA_BASE_URL` | variable del repositorio | `https://programasemilla.atlassian.net` |
-| `JIRA_EMAIL` | variable del repositorio | la cuenta de Atlassian dueña del token |
-| `JIRA_API_TOKEN` | secreto del repositorio | token de API de esa cuenta (no se imprime en ningún registro) |
+| Nombre           | Tipo                     | Valor                                                         |
+| ---------------- | ------------------------ | ------------------------------------------------------------- |
+| `JIRA_BASE_URL`  | variable del repositorio | `https://programasemilla.atlassian.net`                       |
+| `JIRA_EMAIL`     | variable del repositorio | la cuenta de Atlassian dueña del token                        |
+| `JIRA_API_TOKEN` | secreto del repositorio  | token de API de esa cuenta (no se imprime en ningún registro) |
 
 ```bash
 gh variable set JIRA_BASE_URL --body 'https://programasemilla.atlassian.net'

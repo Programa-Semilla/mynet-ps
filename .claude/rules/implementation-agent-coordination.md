@@ -11,6 +11,7 @@ on, and drift follows.
 checkpoints isolated; context protection matters as much for the implementer as for reviewers.
 
 How to apply:
+
 - Split into one fresh agent per phase / user story (smaller slices if a phase is big). Run them
   sequentially when they share files; parallel only when truly independent.
 - Write one shared brief file (scratchpad) every phase agent reads first: read order, repo rules,

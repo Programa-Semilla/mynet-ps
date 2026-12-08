@@ -10,6 +10,7 @@ The implementation agent's stub matched exactly, and the integration test used n
 so `ana@x.test` also matched `banana@x.test` until an independent review caught it, costing a rework cycle.
 
 How to apply:
+
 - **Ask semantics, not features** (context7 / vendor docs): how filters and searches match (exact vs
   substring vs prefix, case, whitespace), ordering and tie-breaking, pagination and size limits, defaults,
   timeouts, idempotency, error shapes, what is deleted or cleared by a bulk call. Read any source or schema
