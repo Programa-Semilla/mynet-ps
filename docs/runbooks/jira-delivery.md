@@ -26,7 +26,7 @@ Las etapas avanzan con `scripts/jira-sync.sh stage <etapa> RS-n…` (solo hacia 
 | `in-review` | se abre el PR hacia `develop` (no en borrador) | `.github/workflows/jira-pr.yml` |
 | `en-develop` | se fusiona en `develop` | `.github/workflows/jira-pr.yml` |
 | `qa-ok` | la fila de QA de la funcionalidad queda Done | la sesión que cierra la fila (`/speckit-qa-roadmap-register` Step 8, `/qa-watch-bugfix`) |
-| `en-main`, `produccion` | merge a `main` y despliegue con humo correcto | manual por ahora: `jira-sync.sh stage en-main|produccion` (el despliegue de MyNet, `verify.yml`, aún no llama a Jira) |
+| `en-main`, `produccion` | merge a `main` y despliegue con humo correcto | manual por ahora: `jira-sync.sh stage en-main`, `produccion` (el despliegue de MyNet, `verify.yml`, aún no llama a Jira) |
 
 `jira-pr.yml` toma las claves del **título** del PR: sin `RS-n` en el título no hay reflejo. Un PR de una fase lleva las
 claves de la fase y de su historia; el squash las propaga a `develop` y `main`, y de ahí se toman al desplegar.
