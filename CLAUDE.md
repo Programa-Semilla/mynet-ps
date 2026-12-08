@@ -70,6 +70,20 @@ docs/record/       frozen history
   they gate. The PR description is the Sync Impact Report — not the file.
 - **Branches**: from `develop`, `<type>/<short-description>`, PR against `develop`, squash merge.
   Never commit to `main` or `develop`. Once per clone: `git config core.hooksPath .githooks`.
+- **Merging and review**: a PR merges with `bash scripts/pr-merge.sh <n> --wait 900` — it needs the
+  `verify` check green on the head commit and `scripts/pr-review-gate.sh <n> --request` passing (the
+  Codex review of the head commit, every finding fixed or answered on its thread), then squash-merges
+  with `--match-head-commit`. After opening a PR and after every later push run
+  `bash scripts/pr-review-gate.sh <n> --wait 900 --request` (Codex does not re-review pushes on its
+  own). A PreToolUse hook (`scripts/guard-direct-merge.sh`, in `.claude/settings.json`) refuses a
+  hand-typed `gh pr merge`. Before pushing a phase, `bash scripts/codex-review.sh` reviews the local
+  diff against `develop`. Script tests: `bash scripts/tests/run-all.sh`.
+- **Jira** (project RS, shared with the other Programa Semilla products; this one is Product
+  «MyNet»): `/speckit-jira-plan` (the `after_tasks` hook) creates the epic, stories and phase
+  subtasks and writes their keys into `spec.md`/`tasks.md`; `scripts/jira-sync.sh stage …` moves them
+  through the delivery stages; PR titles carry the RS keys they deliver. Procedure and credentials:
+  `docs/runbooks/jira-delivery.md`. After a spec-kit/spex refresh run
+  `bash scripts/register-project-hooks.sh`.
 - **Shared numbers collide** because parallel branches cannot see each other: constitution version,
   decision number, open-question number, feature number, migration number and brainstorm session have
   all collided before. Check every branch in flight before claiming one. Migration `0010` is

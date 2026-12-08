@@ -1,0 +1,38 @@
+schema_version: "1.0"
+
+extension:
+  id: jira
+  name: "Jira (RS) Delivery Plan"
+  version: "1.0.0"
+  description: "After tasks.md is generated, creates the Jira (project RS) epic, user-story tickets and phase subtasks of the feature (scripts/jira-plan.sh) and commits their keys back into spec.md and tasks.md, so every feature is mirrored in Jira without anyone remembering. Best effort: never blocks the flow. Hand-authored for this project — not an installed spec-kit package (no .registry entry)."
+  author: mynet-ps
+  repository: local
+  license: n/a
+
+requires:
+  speckit_version: ">=0.2.0"
+  tools:
+    - name: git
+      required: true
+    - name: jq
+      required: true
+    - name: curl
+      required: true
+    - name: perl
+      required: true
+
+provides:
+  commands:
+    - name: speckit.jira.plan
+      file: commands/speckit.jira.plan.md
+      description: "Create the Jira (RS) epic, stories and phase subtasks of the current feature from spec.md and tasks.md, write the keys back and commit them as docs(jira); best effort"
+
+hooks:
+  after_tasks:
+    command: speckit.jira.plan
+    optional: false
+    description: "Create the feature's Jira tickets and write their keys into spec.md and tasks.md"
+
+tags:
+  - "jira"
+  - "delivery"

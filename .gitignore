@@ -25,7 +25,16 @@ pnpm-debug.log*
 Thumbs.db
 
 # spex: generated/local files (only constitution is committed)
-**/.claude/
+**/.claude/*
+!**/.claude/settings.json
+!**/.claude/rules/
+!**/.claude/skills/
+**/.claude/skills/*
+!**/.claude/skills/speckit-jira-plan/
 **/.specify/**
 !**/.specify/memory/
 !**/.specify/memory/constitution.md
+!**/.specify/extensions/
+**/.specify/extensions/*
+!**/.specify/extensions/jira/
+!**/.specify/extensions/jira/**
