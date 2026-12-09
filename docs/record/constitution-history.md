@@ -17,6 +17,15 @@ Everything else the document had accumulated is preserved here **verbatim**:
 
 ## Part 0 — Amendments since 6.0.0 (newest first)
 
+### 7.0.0 — 2026-12-09 — merge path, black-box QA and Jira delivery become rules; ratification delegated
+
+MAJOR: governance changed (G.2): ratifying an amendment no longer needs the owner to merge each PR; by decision 57 the agent running the pipeline merges into `develop` and only a release to `main` needs the owner. Three rules were also added to Development Workflow (W.8–W.10), promoting what the pipeline alignment with
+the other Programa Semilla products (#34, #35) put in place: merging only through `scripts/pr-merge.sh`
+with the Codex review gate; black-box QA after every feature, with the release gate for `main`; and
+Jira (project RS, Product «MyNet») as the delivery tracker. No existing rule changed; nothing in
+delivered work is invalidated. The scripts and skills already cite «constitution XIX» (the reference
+pipeline's numbering): that is W.9 here.
+
 ### 6.0.0 — 2026-09-24 — restructured to Spec Kit's purpose
 
 MAJOR: governance changes. The register and the decision log leave the constitution (closing a

@@ -70,7 +70,7 @@ docs/record/       frozen history
   they gate. The PR description is the Sync Impact Report — not the file.
 - **Branches**: from `develop`, `<type>/<short-description>`, PR against `develop`, squash merge.
   Never commit to `main` or `develop`. Once per clone: `git config core.hooksPath .githooks`.
-- **Merging and review**: a PR merges with `bash scripts/pr-merge.sh <n> --wait 900` — it needs the
+- **Merging and review** (constitution W.8, decision 57): the agent merges every PR into `develop` itself, with no confirmation, as soon as the gates pass; only a release to `main` needs the owner. A PR merges with `bash scripts/pr-merge.sh <n> --wait 900` — it needs the
   `verify` check green on the head commit and `scripts/pr-review-gate.sh <n> --request` passing (the
   Codex review of the head commit, every finding fixed or answered on its thread), then squash-merges
   with `--match-head-commit`. After opening a PR and after every later push run
@@ -78,13 +78,13 @@ docs/record/       frozen history
   own). A PreToolUse hook (`scripts/guard-direct-merge.sh`, in `.claude/settings.json`) refuses a
   hand-typed `gh pr merge`. Before pushing a phase, `bash scripts/codex-review.sh` reviews the local
   diff against `develop`. Script tests: `bash scripts/tests/run-all.sh`.
-- **Jira** (project RS, shared with the other Programa Semilla products; this one is Product
+- **Jira** (constitution W.10; project RS, shared with the other Programa Semilla products; this one is Product
   «MyNet»): `/speckit-jira-plan` (the `after_tasks` hook) creates the epic, stories and phase
   subtasks and writes their keys into `spec.md`/`tasks.md`; `scripts/jira-sync.sh stage …` moves them
   through the delivery stages; PR titles carry the RS keys they deliver. Procedure and credentials:
   `docs/runbooks/jira-delivery.md`. After a spec-kit/spex refresh run
   `bash scripts/register-project-hooks.sh`.
-- **Black-box QA**: `qa/` holds the methodology (`qa/CLAUDE.md`), the target (`qa/config/target.yml`),
+- **Black-box QA** (constitution W.9): `qa/` holds the methodology (`qa/CLAUDE.md`), the target (`qa/config/target.yml`),
   the roadmap (`qa/execution-roadmap.md`, edited only with `scripts/qa-roadmap.sh`), defects and
   evidence. Skills: `/qa-blackbox`, `/speckit-qa-roadmap-register` (the `after_finish` hook registers a
   finished feature and builds the tester folder), `/qa-watch-bugfix` (regression after a fix PR). The
