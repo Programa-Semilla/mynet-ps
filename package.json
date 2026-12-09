@@ -12,7 +12,7 @@
   },
   "scripts": {
     "start": "node scripts/local-up.mjs",
-    "qa:up": "node scripts/local-up.mjs --reset",
+    "qa:up": "MYNET_PORT_OFFSET=0 node scripts/local-up.mjs --reset",
     "dev": "pnpm --parallel --filter \"./apps/*\" dev",
     "dev:api": "pnpm --filter @mynet/api dev",
     "dev:web": "pnpm --filter @mynet/web dev",

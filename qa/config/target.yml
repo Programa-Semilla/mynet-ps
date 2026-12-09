@@ -21,9 +21,9 @@ target:
   start_command: pnpm qa:up # from the repository root; ready when it prints the banner with the URLs and «Sign in as …»
   stop_command: Ctrl+C # (SIGINT, never SIGKILL) stops the API, MyNet and the administrative site; the shared PostgreSQL container `mynet-pg` stays up by design; confirm the URLs above no longer answer
   note: >-
-    Record the start time and the mode (ephemeral) in every execution record and defect. A linked git
-    worktree gets its own ports automatically (the banner prints them); the URLs above are those of the
-    main checkout. Read the banner for the real ones.
+    Record the start time and the mode (ephemeral) in every execution record and defect. `pnpm qa:up` pins
+    the ports (MYNET_PORT_OFFSET=0), also from a linked worktree, so the URLs above always hold. If the health
+    URL already answers, another instance holds the ports: do not start a second one.
 
 accounts:
   seeded:

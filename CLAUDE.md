@@ -90,7 +90,7 @@ docs/record/       frozen history
   finished feature and builds the tester folder), `/qa-watch-bugfix` (regression after a fix PR). The
   tester is a NEW session in an isolated folder outside the repository
   (`scripts/qa-tester-folder.sh prepare`); a session that knows the implementation never runs the pass.
-  `pnpm qa:up` starts a fresh local stack (same as `pnpm start --reset`). Defects are mirrored as Jira
+  `pnpm qa:up` starts a fresh local stack (same as `pnpm start --reset` with the ports pinned to 5173, 5174 and 3000). Defects are mirrored as Jira
   bugs with `scripts/qa-jira-bug.sh`, never GitHub issues. A PR into `main` is gated by
   `scripts/qa-release-gate.sh` (workflow `qa-release-gate`).
 - **Shared numbers collide** because parallel branches cannot see each other: constitution version,
