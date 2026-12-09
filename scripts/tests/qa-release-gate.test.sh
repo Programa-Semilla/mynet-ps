@@ -11,6 +11,22 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 cases=0
 
+# A fake `gh`: «pr list» prints $GH_STUB_OUT (the open PRs of QA, already shaped by the script's --jq: the stub applies
+# the same prefix filter itself so a near-miss branch is exercised) and fails when $GH_STUB_FAIL is set.
+mkdir -p "$work/bin"
+cat > "$work/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+[ -z "${GH_STUB_FAIL:-}" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+[ "$1 $2" = "pr list" ] || exit 2
+# GH_STUB_BRANCHES: «number branch» lines; mimic the script's jq filter (the prefixes qa/register-, qa/pass-, qa/regression-)
+while read -r n b; do
+  [ -n "$n" ] || continue
+  case "$b" in qa/register-* | qa/pass-* | qa/regression-*) printf '#%s %s\n' "$n" "$b" ;; esac
+done <<< "${GH_STUB_BRANCHES:-}"
+STUB
+chmod +x "$work/bin/gh"
+export PATH="$work/bin:$PATH"
+
 header='| # | Feature | Status | Orchestrator notes |
 |---|---|---|---|'
 
@@ -49,7 +65,8 @@ indent() { while IFS= read -r line; do printf '    %s\n' "$line"; done <<< "$1";
 expect() {
   cases=$((cases + 1))
   local out code=0
-  out="$(bash "$gate" --root "$2" 2>&1)" || code=$?
+  # shellcheck disable=SC2086 # GATE_ARGS is a flag word on purpose
+  out="$(bash "$gate" --root "$2" ${GATE_ARGS:-} 2>&1)" || code=$?
   if [ "$code" != "$3" ]; then
     echo "FAIL $1: exit $code, expected $3"; indent "$out"; failures=$((failures + 1)); return
   fi
@@ -117,6 +134,23 @@ expect "defecto sin frontmatter falla cerrado" "$d" 1 "frontmatter sin severity 
 d="$(fixture no-table '')"
 sed -i '/^| # | Feature/,/^|---|---|---|---|$/d' "$d/qa/execution-roadmap.md"
 expect "roadmap sin la tabla falla cerrado" "$d" 1 "no se encontró la tabla"
+
+# --- QA work still in an open pull request (check 4) -------------------------------------------------------------
+d="$(fixture open-prs '| 1 | 001-x | Done — 0 defects | |')"
+GH_STUB_BRANCHES=$'41 qa/register-018-algo' expect "PR abierto qa/register-* falla aunque el roadmap esté limpio" "$d" 1 "#41 qa/register-018-algo"
+GH_STUB_BRANCHES=$'42 qa/pass-018-algo-2026-12-09' expect "PR abierto qa/pass-* falla" "$d" 1 "#42 qa/pass-018-algo-2026-12-09"
+GH_STUB_BRANCHES=$'43 qa/regression-pr9-2026-12-09' expect "PR abierto qa/regression-* falla" "$d" 1 "#43 qa/regression-pr9-2026-12-09"
+GH_STUB_BRANCHES=$'44 feat/018-algo\n45 docs/qa-notes\n46 qa-register-x' expect "ramas parecidas pero no de QA no bloquean" "$d" 0
+GH_STUB_FAIL=1 expect "gh no responde: falla cerrado" "$d" 1 "no se pudo consultar los PR abiertos de QA"
+GH_STUB_FAIL=1 GATE_ARGS=--no-open-prs expect "--no-open-prs omite la consulta aunque gh falle" "$d" 0
+GH_STUB_BRANCHES=$'41 qa/register-018-algo' GATE_ARGS=--no-open-prs expect "--no-open-prs no mira los PR abiertos" "$d" 0
+
+# --open-prs-only (pr-merge.sh, right before merging a release): only check 4, so a planted roadmap or defect violation
+# (already judged by the release's CI) and even a missing roadmap do not matter.
+d="$(fixture only-prs '| 1 | 001-x | Not started | |')"
+GATE_ARGS=--open-prs-only expect "--open-prs-only ignora el roadmap (ya lo juzgó el CI)" "$d" 0 "ningún PR de QA"
+GH_STUB_BRANCHES=$'41 qa/register-018-algo' GATE_ARGS=--open-prs-only expect "--open-prs-only falla con un PR de QA abierto" "$d" 1 "#41 qa/register-018-algo"
+GH_STUB_FAIL=1 GATE_ARGS=--open-prs-only expect "--open-prs-only falla cerrado si gh no responde" "$d" 1 "no se pudo consultar"
 
 mkdir -p "$work/missing/qa"
 expect "sin qa/execution-roadmap.md sale con 2" "$work/missing" 2

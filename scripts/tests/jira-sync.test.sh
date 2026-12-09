@@ -162,6 +162,24 @@ children RS-4 "To Do" "To Do"
 run stage in-progress RS-5 --no-rollup
 check "--no-rollup no consulta los hijos" '! grep -q "search/jql" "$STUB_DIR/calls"'
 
+# Un PR que lleva la clave de su fase Y la de su historia (como pide el tasks.md generado): la historia se deriva de sus
+# hijos, no se adelanta directamente mientras otra fase sigue en To Do (Codex en mynet-ps#34).
+reset; issue RS-4 "To Do" "" "RS-3"; issue RS-5 "To Do" "" "RS-4"; issue RS-6 "To Do" "" "RS-4"; issue RS-3 "To Do"
+children RS-4 "In Review:en-develop" "To Do"
+children RS-3 "In Progress"
+run stage en-develop RS-4 RS-5
+check "rollup: clave de la historia junto a la de su fase → la historia no salta a la etapa pedida" '! grep -q "RS-4 .*en-develop" "$STUB_DIR/calls" && ! grep -q "RS-4/transitions {\"transition\":{\"id\":\"[^2]*3[0-9]*\"}}" "$STUB_DIR/calls" && grep -q "RS-4/transitions {\"transition\":{\"id\":\"21\"}}" "$STUB_DIR/calls"'
+check "rollup: la fase explícita sí avanza y la historia dice que se deriva de sus hijos" 'grep -q "RS-5/transitions" "$STUB_DIR/calls" && grep -q "RS-4: tiene hijos" <<< "$out"'
+
+reset; issue RS-4 "To Do" "" "RS-3"; issue RS-5 "To Do" "" "RS-4"; issue RS-3 "To Do"
+children RS-4 "In Review:en-develop" "In Review:en-develop"
+run stage en-develop RS-4 RS-5
+check "rollup: con todas las fases avanzadas, la historia llega a la etapa y la derivación no depende del orden de las claves" 'grep -q "RS-4/transitions" "$STUB_DIR/calls" && grep -q "RS-4 .*en-develop" "$STUB_DIR/calls"'
+
+reset; issue RS-4 "To Do" "" ""; children RS-4 "To Do"
+run stage en-develop RS-4 --no-rollup
+check "--no-rollup: la clave de una historia se aplica directamente, como antes" 'grep -q "RS-4/transitions" "$STUB_DIR/calls"'
+
 # --- dry-run, credenciales y fallos ---------------------------------------------------------------------------------
 reset; issue RS-1 "To Do"
 run stage produccion RS-1 --dry-run --no-rollup
