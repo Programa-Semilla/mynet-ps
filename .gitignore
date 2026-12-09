@@ -31,6 +31,9 @@ Thumbs.db
 !**/.claude/skills/
 **/.claude/skills/*
 !**/.claude/skills/speckit-jira-plan/
+!**/.claude/skills/speckit-qa-roadmap-register/
+!**/.claude/skills/qa-blackbox/
+!**/.claude/skills/qa-watch-bugfix/
 **/.specify/**
 !**/.specify/memory/
 !**/.specify/memory/constitution.md
@@ -38,3 +41,5 @@ Thumbs.db
 **/.specify/extensions/*
 !**/.specify/extensions/jira/
 !**/.specify/extensions/jira/**
+!**/.specify/extensions/qa/
+!**/.specify/extensions/qa/**

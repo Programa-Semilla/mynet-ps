@@ -1,0 +1,35 @@
+# Target application configuration for the Black-Box QA methodology (MyNet).
+#
+# The target is ALWAYS a local, ephemeral instance started from the checkout under test.
+# Never a shared cloud environment, never staging, never production.
+#
+# Requirements on the machine: Docker, Node >= 22, pnpm 9 and Playwright's Chromium. Run `pnpm install` first in a new
+# checkout. The start command rebuilds the database from zero, so every start is a fresh instance.
+
+target:
+  name: MyNet
+  url: http://localhost:5173
+  # The attendee sign-in is on the web app itself; the start command prints the seeded accounts and their password.
+  sign_in: http://localhost:5173
+  admin_url: http://localhost:5174
+  health: http://localhost:3000/health
+  spec_of_record: specs/<NNN-feature>/spec.md # set per QA round
+  # Base of the «Product Version» of each Jira bug mirrored from a defect: <base>+<short sha of the build under
+  # test>. Read by scripts/qa-jira-bug.sh.
+  product_version_base: '0.1.0-dev'
+
+  start_command: pnpm qa:up # from the repository root; ready when it prints the banner with the URLs and «Sign in as …»
+  stop_command: Ctrl+C # (SIGINT, never SIGKILL) stops the API, MyNet and the administrative site; the shared PostgreSQL container `mynet-pg` stays up by design; confirm the URLs above no longer answer
+  note: >-
+    Record the start time and the mode (ephemeral) in every execution record and defect. A linked git
+    worktree gets its own ports automatically (the banner prints them); the URLs above are those of the
+    main checkout. Read the banner for the real ones.
+
+accounts:
+  seeded:
+    - email: 'ada@example.com'
+      role: attendee (registered for Product & Design Summit and Frontend Horizons)
+    - email: 'grace@example.com'
+      role: attendee (registered for Product & Design Summit)
+  password: printed by the start command
+  operator: a generated administrative credential, printed by the start command
