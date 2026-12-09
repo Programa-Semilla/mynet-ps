@@ -24,8 +24,12 @@ if [ "$1 $2" = "repo view" ]; then echo "o/r"; exit 0; fi
 jq_filter=""; args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" = --jq ] && jq_filter="${args[$((i + 1))]}"; done
 pages=${GH_STUB_PAGES:-1}
+# Like the real gh: without --paginate only the first page comes back, so dropping the flag fails the two-page case.
+has_paginate=0; for a in "$@"; do [ "$a" = --paginate ] && has_paginate=1; done
+[ "$has_paginate" = 1 ] || pages_served=1
+pages_served=${pages_served:-$pages}
 mapfile -t lines < <(printf '%s\n' "${GH_STUB_BRANCHES:-}" | sed '/^$/d')
-for ((p = 0; p < pages; p++)); do
+for ((p = 0; p < pages_served; p++)); do
   json="["; sep=""
   for ((i = 0; i < ${#lines[@]}; i++)); do
     [ $((i % pages)) = "$p" ] || continue
