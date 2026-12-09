@@ -70,7 +70,7 @@ docs/record/       frozen history
   they gate. The PR description is the Sync Impact Report — not the file.
 - **Branches**: from `develop`, `<type>/<short-description>`, PR against `develop`, squash merge.
   Never commit to `main` or `develop`. Once per clone: `git config core.hooksPath .githooks`.
-- **Merging and review** (constitution W.8): a PR merges with `bash scripts/pr-merge.sh <n> --wait 900` — it needs the
+- **Merging and review** (constitution W.8, decision 57): the agent merges every PR into `develop` itself, with no confirmation, as soon as the gates pass; only a release to `main` needs the owner. A PR merges with `bash scripts/pr-merge.sh <n> --wait 900` — it needs the
   `verify` check green on the head commit and `scripts/pr-review-gate.sh <n> --request` passing (the
   Codex review of the head commit, every finding fixed or answered on its thread), then squash-merges
   with `--match-head-commit`. After opening a PR and after every later push run

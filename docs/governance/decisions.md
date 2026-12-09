@@ -648,3 +648,5 @@ same feature as the attribution change** — an abbreviated name beside a one-re
 `POST /blocks` whose `GET` returns a live display name and avatar bytes relocates disclosure rather
 than reducing it. **A third obligation belongs to no feature yet**: the `AdminShell` carve-out in
 decision 56 must be fixed, and the amendment names nobody to fix it.
+
+57. **The pipeline is autonomous: every merge into `develop`, constitution amendments included, is made by the agent running it, through `scripts/pr-merge.sh`; the owner is needed only for a spec's brainstorm, for questions before implementation, and for a release to `main`.** _Owner, 2026-12-09._ Stated by the owner in the project chat when an agent asked him to merge a constitution amendment, and confirmed with "si" when asked to change G.2. Effect: G.2's ratification is this standing delegation instead of a per-PR merge by the owner (governance change, so constitution 7.0.0), and W.8 states the boundary. Nothing else about the gates changes: `verify` green, the Codex review answered, `--match-head-commit`.

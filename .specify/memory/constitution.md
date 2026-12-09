@@ -509,8 +509,10 @@ Binding across features. A feature departing from one needs an amendment.
   `verify` check green on the head commit and the Codex review gate (`scripts/pr-review-gate.sh`:
   the head commit reviewed, every finding fixed or answered on its thread), then squash-merges with
   `--match-head-commit` (`--merge` for `develop` → `main`). A hand-typed `gh pr merge`, `--admin` or
-  the web button, and `--no-verify` on a hook, are prohibited. A release (`develop` → `main`) and
-  anything against production need the project owner.
+  the web button, and `--no-verify` on a hook, are prohibited. The pipeline is autonomous (decision
+  57): the agent running it merges every PR into `develop`, constitution amendments included, as soon
+  as those gates pass, without asking the owner. Only a release (`develop` → `main`) and anything
+  against production need the project owner.
 - **W.9** A feature is accepted only after black-box QA: once it merges, `/speckit-spex-finish`
   registers it in `qa/execution-roadmap.md` and an isolated session that knows nothing of the
   implementation runs the pass (`qa/CLAUDE.md`). Defects are mirrored as Jira bugs, never GitHub
@@ -556,8 +558,8 @@ Complexity Tracking with the simpler alternative and why it was rejected, or the
 
 - **G.1** This constitution supersedes every other practice, convention, template and tool default in
   this repository. Where anything conflicts with it, it wins.
-- **G.2** **Amendment**: a pull request changing this file, ratified by the project owner merging
-  it, whose description gives the rationale, the version bump and its reasoning, and — where existing
+- **G.2** **Amendment**: a pull request changing this file, ratified by the project owner, who by decision 57 delegated the merge
+  into `develop` to the agent running the pipeline (a release to `main` stays his), whose description gives the rationale, the version bump and its reasoning, and — where existing
   work is invalidated — a migration note. The PR description is the Sync Impact Report; it is not
   committed into this file. On merge, the amendment's summary is prepended to
   `docs/record/constitution-history.md`.
@@ -581,4 +583,4 @@ Complexity Tracking with the simpler alternative and why it was rejected, or the
   - `CLAUDE.md` — runtime guidance for AI-assisted sessions. It MUST stay consistent with this
     document and MUST NOT carry plans, session tasks, progress updates or invented requirements.
 
-**Version**: 6.1.0 | **Ratified**: 2026-08-04 | **Last Amended**: 2026-12-09
+**Version**: 7.0.0 | **Ratified**: 2026-08-04 | **Last Amended**: 2026-12-09
