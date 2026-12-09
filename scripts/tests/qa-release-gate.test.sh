@@ -11,18 +11,30 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 cases=0
 
-# A fake `gh`: «pr list» prints $GH_STUB_OUT (the open PRs of QA, already shaped by the script's --jq: the stub applies
-# the same prefix filter itself so a near-miss branch is exercised) and fails when $GH_STUB_FAIL is set.
+# A fake `gh` that answers the two calls the gate makes: `repo view` (the repository) and `api --paginate repos/<r>/pulls…`.
+# $GH_STUB_BRANCHES holds «number branch» lines; the stub builds the REST JSON (two pages when $GH_STUB_PAGES=2, the
+# branches split between them, so pagination is exercised) and runs the script's own --jq filter with the real jq: the
+# filter itself is under test. $GH_STUB_FAIL makes every call fail.
 mkdir -p "$work/bin"
 cat > "$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 [ -z "${GH_STUB_FAIL:-}" ] || { echo "gh: HTTP 502" >&2; exit 1; }
-[ "$1 $2" = "pr list" ] || exit 2
-# GH_STUB_BRANCHES: «number branch» lines; mimic the script's jq filter (the prefixes qa/register-, qa/pass-, qa/regression-)
-while read -r n b; do
-  [ -n "$n" ] || continue
-  case "$b" in qa/register-* | qa/pass-* | qa/regression-*) printf '#%s %s\n' "$n" "$b" ;; esac
-done <<< "${GH_STUB_BRANCHES:-}"
+if [ "$1 $2" = "repo view" ]; then echo "o/r"; exit 0; fi
+[ "$1" = api ] || exit 2
+jq_filter=""; args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" = --jq ] && jq_filter="${args[$((i + 1))]}"; done
+pages=${GH_STUB_PAGES:-1}
+mapfile -t lines < <(printf '%s\n' "${GH_STUB_BRANCHES:-}" | sed '/^$/d')
+for ((p = 0; p < pages; p++)); do
+  json="["; sep=""
+  for ((i = 0; i < ${#lines[@]}; i++)); do
+    [ $((i % pages)) = "$p" ] || continue
+    read -r n b <<< "${lines[$i]}"
+    json+="$sep{\"number\":$n,\"head\":{\"ref\":\"$b\"}}"; sep=","
+  done
+  json+="]"
+  printf '%s' "$json" | jq -r "$jq_filter"
+done
 STUB
 chmod +x "$work/bin/gh"
 export PATH="$work/bin:$PATH"
@@ -141,6 +153,7 @@ GH_STUB_BRANCHES=$'41 qa/register-018-algo' expect "PR abierto qa/register-* fal
 GH_STUB_BRANCHES=$'42 qa/pass-018-algo-2026-12-09' expect "PR abierto qa/pass-* falla" "$d" 1 "#42 qa/pass-018-algo-2026-12-09"
 GH_STUB_BRANCHES=$'43 qa/regression-pr9-2026-12-09' expect "PR abierto qa/regression-* falla" "$d" 1 "#43 qa/regression-pr9-2026-12-09"
 GH_STUB_BRANCHES=$'44 feat/018-algo\n45 docs/qa-notes\n46 qa-register-x' expect "ramas parecidas pero no de QA no bloquean" "$d" 0
+GH_STUB_PAGES=2 GH_STUB_BRANCHES=$'41 feat/a\n42 qa/register-018-algo' expect "paginado: un PR de QA en la segunda página también cuenta" "$d" 1 "#42 qa/register-018-algo"
 GH_STUB_FAIL=1 expect "gh no responde: falla cerrado" "$d" 1 "no se pudo consultar los PR abiertos de QA"
 GH_STUB_FAIL=1 GATE_ARGS=--no-open-prs expect "--no-open-prs omite la consulta aunque gh falle" "$d" 0
 GH_STUB_BRANCHES=$'41 qa/register-018-algo' GATE_ARGS=--no-open-prs expect "--no-open-prs no mira los PR abiertos" "$d" 0

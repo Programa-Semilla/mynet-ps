@@ -141,11 +141,16 @@ fi
 # A feature registered by `qa/register-<feature>` (kept open until its pass PR merges), a pass on `qa/pass-…` or a
 # regression on `qa/regression-…` that is still an OPEN PR is QA that has not landed: its roadmap row is not in the
 # checkout this gate reads, so checks 1 to 3 cannot see it (a release opened while the first pass is pending, or after
-# `--no-qa-pass`, would otherwise go green). Reads GitHub through `gh` (GH_REPO or the current repository; the CI job
+# `--no-qa-pass`, would otherwise go green). Reads GitHub through `gh api --paginate` (GH_REPO or the current repository; the CI job
 # needs `pull-requests: read`). Fails closed: if gh cannot answer, the gate fails, unless `--no-open-prs` (offline use).
 if [ "$check_open_prs" = 1 ]; then
-  if open_prs="$(gh pr list --state open --limit 200 --json number,headRefName \
-      --jq '.[] | select(.headRefName | startswith("qa/register-") or startswith("qa/pass-") or startswith("qa/regression-")) | "#\(.number) \(.headRefName)"' 2> /dev/null)"; then
+  # `gh api --paginate`, not `gh pr list --limit N`: the limit truncates the inventory silently (the prefix filter would then
+  # only see the first N open PRs), while pagination reads every page. --jq runs on each page.
+  if open_prs="$(
+    repo="${GH_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}" &&
+      gh api --paginate "repos/${repo}/pulls?state=open&per_page=100" \
+        --jq '.[] | select(.head.ref | startswith("qa/register-") or startswith("qa/pass-") or startswith("qa/regression-")) | "#\(.number) \(.head.ref)"'
+  )" 2> /dev/null; then
     while IFS= read -r line; do
       [ -n "$line" ] && offenders+=("QA sin fusionar: el PR abierto ${line} aún no está en develop (su fila del roadmap no se ve aquí)")
     done <<< "$open_prs"
