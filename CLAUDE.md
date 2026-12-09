@@ -84,6 +84,15 @@ docs/record/       frozen history
   through the delivery stages; PR titles carry the RS keys they deliver. Procedure and credentials:
   `docs/runbooks/jira-delivery.md`. After a spec-kit/spex refresh run
   `bash scripts/register-project-hooks.sh`.
+- **Black-box QA**: `qa/` holds the methodology (`qa/CLAUDE.md`), the target (`qa/config/target.yml`),
+  the roadmap (`qa/execution-roadmap.md`, edited only with `scripts/qa-roadmap.sh`), defects and
+  evidence. Skills: `/qa-blackbox`, `/speckit-qa-roadmap-register` (the `after_finish` hook registers a
+  finished feature and builds the tester folder), `/qa-watch-bugfix` (regression after a fix PR). The
+  tester is a NEW session in an isolated folder outside the repository
+  (`scripts/qa-tester-folder.sh prepare`); a session that knows the implementation never runs the pass.
+  `pnpm qa:up` starts a fresh local stack (same as `pnpm start --reset` with the ports pinned to 5173, 5174 and 3000). Defects are mirrored as Jira
+  bugs with `scripts/qa-jira-bug.sh`, never GitHub issues. A PR into `main` is gated by
+  `scripts/qa-release-gate.sh` (workflow `qa-release-gate`).
 - **Shared numbers collide** because parallel branches cannot see each other: constitution version,
   decision number, open-question number, feature number, migration number and brainstorm session have
   all collided before. Check every branch in flight before claiming one. Migration `0010` is
