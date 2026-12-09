@@ -158,7 +158,8 @@ real API from leaking into every component.
 - **VII.1** Every change MUST pass an automated Linux pipeline, with no Apple infrastructure, covering
   both products and the API: typecheck, lint, unit, component, API contract, migration verification,
   integration tests against a real PostgreSQL, accessibility, end-to-end browser tests on Chromium,
-  WebKit and Firefox, the production build, and the build-output audit.
+  WebKit and Firefox, the production build, the build-output audit, and the tests of the
+  repository's own scripts (`scripts/tests/`).
 - **VII.2** Completion MUST be claimed from pipeline output, never from inspection. Failing or
   skipped checks MUST be reported explicitly.
 - **VII.3** **A check that did not run has not passed.** A test that skips because an artifact is
@@ -583,4 +584,4 @@ Complexity Tracking with the simpler alternative and why it was rejected, or the
   - `CLAUDE.md` — runtime guidance for AI-assisted sessions. It MUST stay consistent with this
     document and MUST NOT carry plans, session tasks, progress updates or invented requirements.
 
-**Version**: 7.0.0 | **Ratified**: 2026-08-04 | **Last Amended**: 2026-12-09
+**Version**: 7.1.0 | **Ratified**: 2026-08-04 | **Last Amended**: 2026-12-09

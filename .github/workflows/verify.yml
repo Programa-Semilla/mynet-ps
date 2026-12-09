@@ -5,14 +5,17 @@ name: verify
 # claimed from this output rather than from inspection.
 #
 # ─────────────────────────────────────────────────────────────────────────────────────────
-# **TEN REQUIRED CHECKS.** Each has its own job below so that each reports its own result, and
+# **ELEVEN REQUIRED CHECKS.** Each has its own job below so that each reports its own result, and
 # the aggregate `verify` job at the bottom refuses to report success unless every one of them
 # literally succeeded (FR-064):
 #
 #    1 typecheck        5 contract          9 test-e2e
 #    2 lint             6 migrations       10 build
-#    3 test-unit        7 test-integration
+#    3 test-unit        7 test-integration 11 test-scripts
 #    4 test-component   8 test-accessibility
+#
+# `test-scripts` was added by constitution 7.1.0 (VII.1): the merge, review, Jira and QA
+# scripts carry their own tests in `scripts/tests/`, and until then nothing in CI ran them.
 #
 # ═════════════════════════════════════════════════════════════════════════════════════════
 # **006 (T076) — FIVE JOBS WERE DELETED, AND THIS IS NOT THE SHORTCUT FR-071 FORBIDS.**
@@ -749,6 +752,17 @@ jobs:
   # This is also the line of defence against the specific shortcut FR-071 names. Commenting a
   # job out of `needs` below is the only way to make this pass without that job succeeding, and
   # it is visible in the diff.
+  # ── Gate 11: repository script tests (constitution 7.1.0, VII.1) ────────────────────────
+  # The pipeline's own tooling — pr-merge, the Codex review gate, Jira sync, the QA scripts —
+  # is tested by `scripts/tests/*.test.sh`. They stub `gh`, `jq`-fed APIs and Jira, need no
+  # install and no network, and `run-all.sh` picks up a new test file without editing this job.
+  test-scripts:
+    name: test-scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash scripts/tests/run-all.sh
+
   verify:
     name: verify
     runs-on: ubuntu-latest
@@ -783,6 +797,7 @@ jobs:
       - test-accessibility
       - test-e2e
       - build
+      - test-scripts
     steps:
       - name: assert every required check succeeded
         env:
@@ -791,11 +806,11 @@ jobs:
           echo "$RESULTS"
 
           count=$(echo "$RESULTS" | jq -r 'length')
-          if [ "$count" -ne 10 ]; then
-            echo "::error::Expected 10 required checks, found $count."
+          if [ "$count" -ne 11 ]; then
+            echo "::error::Expected 11 required checks, found $count."
             echo "A check removed from \`needs\` is a check that no longer gates (FR-490)."
-            echo "This count went 11 -> 10 exactly once, in 006, when \`deploy-preview\` was deleted"
-            echo "along with its vendor and 001's FR-066/SC-011 were withdrawn in constitution v3.0.0."
+            echo "This count went 11 -> 10 in 006, when \`deploy-preview\` was deleted along with its"
+            echo "vendor (constitution v3.0.0), and 10 -> 11 in 7.1.0, when \`test-scripts\` was added."
             echo "It must not move again without an amendment."
             exit 1
           fi
@@ -808,12 +823,12 @@ jobs:
             exit 1
           fi
 
-          echo "All 10 required checks succeeded."
+          echo "All 11 required checks succeeded."
 
   # ── The post-merge aggregate (T078) ─────────────────────────────────────────────────────
   #
   # ═══════════════════════════════════════════════════════════════════════════════════════
-  # **THIS USED TO ASSERT SIX CHECKS. IT NOW ASSERTS THE SAME TEN `verify` DOES.**
+  # **THIS USED TO ASSERT SIX CHECKS. IT NOW ASSERTS THE SAME ELEVEN `verify` DOES.**
   #
   # The six were the ones that could run after a squash merge, because the other five depended
   # on ephemeral per-pull-request resources that were already destroyed. Those resources are
@@ -839,6 +854,7 @@ jobs:
       - test-accessibility
       - test-e2e
       - build
+      - test-scripts
     steps:
       - name: assert every post-merge check succeeded
         env:
@@ -847,10 +863,11 @@ jobs:
           echo "$RESULTS"
 
           count=$(echo "$RESULTS" | jq -r 'length')
-          if [ "$count" -ne 10 ]; then
-            echo "::error::Expected 10 post-merge checks, found $count."
+          if [ "$count" -ne 11 ]; then
+            echo "::error::Expected 11 post-merge checks, found $count."
             echo "This went 6 -> 10 in 006, when the ephemeral preview resources were deleted and"
-            echo "every gate became runnable on a push. It must not go back down."
+            echo "every gate became runnable on a push, and 10 -> 11 in 7.1.0 (\`test-scripts\`)."
+            echo "It must not go back down."
             exit 1
           fi
 
@@ -861,7 +878,7 @@ jobs:
             exit 1
           fi
 
-          echo "All 10 post-merge checks succeeded."
+          echo "All 11 post-merge checks succeeded."
 
   # ── The deployment gate (T077, FR-484) ──────────────────────────────────────────────────
   #
@@ -873,7 +890,7 @@ jobs:
   # running on UAT, rather than by a second approval mechanism nobody would maintain.
   #
   # **Both jobs depend on `verify-push`**, which is the aggregate that runs on a push and which
-  # now asserts the same ten checks `verify` does. So nothing deploys from a red pipeline, and
+  # now asserts the same eleven checks `verify` does. So nothing deploys from a red pipeline, and
   # nothing deploys from a *skipped* one either — that aggregate refuses to accept a skipped
   # dependency as success (FR-064), which is what stops "the tests were skipped" from becoming
   # "the deploy went ahead".

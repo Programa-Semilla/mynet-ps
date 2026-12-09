@@ -17,6 +17,15 @@ Everything else the document had accumulated is preserved here **verbatim**:
 
 ## Part 0 — Amendments since 6.0.0 (newest first)
 
+### 7.1.0 — 2026-12-09 — the repository's script tests join the pipeline
+
+MINOR: VII.1 materially expanded. The merge, review-gate, Jira and QA scripts ported in #34–#37 carry
+their own tests (`scripts/tests/*.test.sh`), but `verify` asserted exactly ten required checks and none
+of them ran the tests, so a broken merge or Jira script could reach `develop` green. VII.1 now lists
+the script tests, and `verify.yml` gains an eleventh required check, `test-scripts`
+(`bash scripts/tests/run-all.sh`), asserted by both `verify` and `verify-push`. No delivered work is
+invalidated.
+
 ### 7.0.0 — 2026-12-09 — merge path, black-box QA and Jira delivery become rules; ratification delegated
 
 MAJOR: governance changed (G.2): ratifying an amendment no longer needs the owner to merge each PR; by decision 57 the agent running the pipeline merges into `develop` and only a release to `main` needs the owner. Three rules were also added to Development Workflow (W.8–W.10), promoting what the pipeline alignment with
