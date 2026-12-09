@@ -214,10 +214,27 @@ rollup_parent() { # <padre>: lleva al padre a la etapa mínima de sus hijos; lle
   if [ "$min" -ge 1 ]; then apply_stage "$p" "$(rank_stage "$min")" ""; else fetch_issue "$p" || true; fi
 }
 
+has_children() { # <clave>: yes | no | error (una consulta fallida no se confunde con «sin hijos»)
+  jira GET "/rest/api/3/search/jql?jql=$(jq -rn --arg q "parent = $1" '$q | @uri')&fields=status&maxResults=1"
+  if [ "$http_code" != 200 ]; then warn "$1: no se pudieron leer sus hijos (HTTP $http_code)"; echo error; return 0; fi
+  if [ "$(jq -r '(.issues // []) | length' "$tmp/resp")" -gt 0 ]; then echo yes; else echo no; fi
+}
+
 # --- Aplicación -------------------------------------------------------------------------------------------------
+# Con rollup, la etapa de una historia o una épica (una clave con hijos) NO se aplica directamente aunque su clave venga
+# en el título del PR: se deriva del mínimo de sus hijos, como cualquier otro padre. Un PR que lleva la clave de su fase
+# y la de su historia no puede adelantar la historia mientras otra fase sigue en To Do (apply_stage nunca retrocede, así
+# que un adelanto indebido no se corregiría después). Si no se pueden leer sus hijos, no se toca.
 parents=()
 for k in "${keys[@]}"; do
   S_PARENT=""
+  if [ "$rollup" = 1 ]; then
+    kids="$(has_children "$k")"
+    case "$kids" in
+      yes) echo "$k: tiene hijos; su etapa se deriva de ellos"; parents+=("$k"); continue ;;
+      error) echo "$k: omitido (no se pudo comprobar si tiene hijos)"; continue ;;
+    esac
+  fi
   apply_stage "$k" "$stage" "$comment"
   [ -n "$S_PARENT" ] && parents+=("$S_PARENT")
 done

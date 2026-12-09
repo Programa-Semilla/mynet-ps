@@ -11,6 +11,38 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 cases=0
 
+# A fake `gh` that answers the two calls the gate makes: `repo view` (the repository) and `api --paginate repos/<r>/pulls…`.
+# $GH_STUB_BRANCHES holds «number branch» lines; the stub builds the REST JSON (two pages when $GH_STUB_PAGES=2, the
+# branches split between them, so pagination is exercised) and runs the script's own --jq filter with the real jq: the
+# filter itself is under test. $GH_STUB_FAIL makes every call fail.
+mkdir -p "$work/bin"
+cat > "$work/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+[ -z "${GH_STUB_FAIL:-}" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+if [ "$1 $2" = "repo view" ]; then echo "o/r"; exit 0; fi
+[ "$1" = api ] || exit 2
+jq_filter=""; args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" = --jq ] && jq_filter="${args[$((i + 1))]}"; done
+pages=${GH_STUB_PAGES:-1}
+# Like the real gh: without --paginate only the first page comes back, so dropping the flag fails the two-page case.
+has_paginate=0; for a in "$@"; do [ "$a" = --paginate ] && has_paginate=1; done
+[ "$has_paginate" = 1 ] || pages_served=1
+pages_served=${pages_served:-$pages}
+mapfile -t lines < <(printf '%s\n' "${GH_STUB_BRANCHES:-}" | sed '/^$/d')
+for ((p = 0; p < pages_served; p++)); do
+  json="["; sep=""
+  for ((i = 0; i < ${#lines[@]}; i++)); do
+    [ $((i % pages)) = "$p" ] || continue
+    read -r n b <<< "${lines[$i]}"
+    json+="$sep{\"number\":$n,\"head\":{\"ref\":\"$b\"}}"; sep=","
+  done
+  json+="]"
+  printf '%s' "$json" | jq -r "$jq_filter"
+done
+STUB
+chmod +x "$work/bin/gh"
+export PATH="$work/bin:$PATH"
+
 header='| # | Feature | Status | Orchestrator notes |
 |---|---|---|---|'
 
@@ -49,7 +81,8 @@ indent() { while IFS= read -r line; do printf '    %s\n' "$line"; done <<< "$1";
 expect() {
   cases=$((cases + 1))
   local out code=0
-  out="$(bash "$gate" --root "$2" 2>&1)" || code=$?
+  # shellcheck disable=SC2086 # GATE_ARGS is a flag word on purpose
+  out="$(bash "$gate" --root "$2" ${GATE_ARGS:-} 2>&1)" || code=$?
   if [ "$code" != "$3" ]; then
     echo "FAIL $1: exit $code, expected $3"; indent "$out"; failures=$((failures + 1)); return
   fi
@@ -117,6 +150,24 @@ expect "defecto sin frontmatter falla cerrado" "$d" 1 "frontmatter sin severity 
 d="$(fixture no-table '')"
 sed -i '/^| # | Feature/,/^|---|---|---|---|$/d' "$d/qa/execution-roadmap.md"
 expect "roadmap sin la tabla falla cerrado" "$d" 1 "no se encontró la tabla"
+
+# --- QA work still in an open pull request (check 4) -------------------------------------------------------------
+d="$(fixture open-prs '| 1 | 001-x | Done — 0 defects | |')"
+GH_STUB_BRANCHES=$'41 qa/register-018-algo' expect "PR abierto qa/register-* falla aunque el roadmap esté limpio" "$d" 1 "#41 qa/register-018-algo"
+GH_STUB_BRANCHES=$'42 qa/pass-018-algo-2026-12-09' expect "PR abierto qa/pass-* falla" "$d" 1 "#42 qa/pass-018-algo-2026-12-09"
+GH_STUB_BRANCHES=$'43 qa/regression-pr9-2026-12-09' expect "PR abierto qa/regression-* falla" "$d" 1 "#43 qa/regression-pr9-2026-12-09"
+GH_STUB_BRANCHES=$'44 feat/018-algo\n45 docs/qa-notes\n46 qa-register-x' expect "ramas parecidas pero no de QA no bloquean" "$d" 0
+GH_STUB_PAGES=2 GH_STUB_BRANCHES=$'41 feat/a\n42 qa/register-018-algo' expect "paginado: un PR de QA en la segunda página también cuenta" "$d" 1 "#42 qa/register-018-algo"
+GH_STUB_FAIL=1 expect "gh no responde: falla cerrado" "$d" 1 "no se pudo consultar los PR abiertos de QA"
+GH_STUB_FAIL=1 GATE_ARGS=--no-open-prs expect "--no-open-prs omite la consulta aunque gh falle" "$d" 0
+GH_STUB_BRANCHES=$'41 qa/register-018-algo' GATE_ARGS=--no-open-prs expect "--no-open-prs no mira los PR abiertos" "$d" 0
+
+# --open-prs-only (pr-merge.sh, right before merging a release): only check 4, so a planted roadmap or defect violation
+# (already judged by the release's CI) and even a missing roadmap do not matter.
+d="$(fixture only-prs '| 1 | 001-x | Not started | |')"
+GATE_ARGS=--open-prs-only expect "--open-prs-only ignora el roadmap (ya lo juzgó el CI)" "$d" 0 "ningún PR de QA"
+GH_STUB_BRANCHES=$'41 qa/register-018-algo' GATE_ARGS=--open-prs-only expect "--open-prs-only falla con un PR de QA abierto" "$d" 1 "#41 qa/register-018-algo"
+GH_STUB_FAIL=1 GATE_ARGS=--open-prs-only expect "--open-prs-only falla cerrado si gh no responde" "$d" 1 "no se pudo consultar"
 
 mkdir -p "$work/missing/qa"
 expect "sin qa/execution-roadmap.md sale con 2" "$work/missing" 2

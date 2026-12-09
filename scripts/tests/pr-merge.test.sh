@@ -91,6 +91,27 @@ run 'merge into main' 0 open false main "$green"
 if grep -q '^gh pr merge 7 --merge --match-head-commit '"$head"'$' "$work/merge into main/calls" && ! grep -q -- '--squash' "$work/merge into main/calls"; then echo "ok   merge into main uses --merge, not --squash"
 else echo "FAIL merge into main: $(grep '^gh pr merge' "$work/merge into main/calls")"; fails=$((fails + 1)); fi
 
+# A release into main re-reads the QA gate's live part (open QA PRs) right before merging (Codex on mentoory-ps#205): the
+# list can change after the release's CI passed. A stub qa-release-gate.sh sits next to the script copy for these cases.
+cat > "$work/scripts/qa-release-gate.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "qa-gate $*" >> "$FIX/calls"
+if [ "$(cat "$QA_GATE_CODE_FILE" 2>/dev/null || echo 0)" != 0 ]; then echo "✖ Compuerta de QA: #41 qa/register-018-algo"; exit 1; fi
+STUB
+export QA_GATE_CODE_FILE="$work/qa-gate-code"
+echo 0 > "$QA_GATE_CODE_FILE"
+run 'main: QA gate sees no open QA PR merges' 0 open false main "$green"
+expect_merged 'main: QA gate sees no open QA PR merges'
+if grep -q '^qa-gate --open-prs-only$' "$work/main: QA gate sees no open QA PR merges/calls"; then echo "ok   main: the gate is asked for --open-prs-only"; else echo "FAIL main: gate call"; fails=$((fails + 1)); fi
+echo 1 > "$QA_GATE_CODE_FILE"
+run 'main: open QA PR blocks the merge even with ci-ok green' 1 open false main "$green"
+expect_not_merged 'main: open QA PR blocks the merge even with ci-ok green'
+if grep -q 'qa/register-018-algo' "$work/main: open QA PR blocks the merge even with ci-ok green/out"; then echo "ok   main: the offender is shown"; else echo "FAIL main: offender not shown"; fails=$((fails + 1)); fi
+run 'main: dry-run also stops on open QA work' 1 open false main "$green" --dry-run
+run 'develop: the QA gate is not consulted' 0 open false develop "$green"
+if grep -q '^qa-gate' "$work/develop: the QA gate is not consulted/calls"; then echo "FAIL develop consulted the QA gate"; fails=$((fails + 1)); else echo "ok   develop: no QA gate call"; fi
+rm -f "$work/scripts/qa-release-gate.sh"; unset QA_GATE_CODE_FILE
+
 run 'ci-ok red' 1 open false develop "$(checks "$(cr ci-ok completed failure $t1)")"
 expect_not_merged 'ci-ok red'
 run 'ci-ok cancelled' 1 open false develop "$(checks "$(cr ci-ok completed cancelled $t1)")"

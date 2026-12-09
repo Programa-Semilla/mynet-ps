@@ -1,8 +1,9 @@
 # Black-box QA release gate: a release PR into main does not merge while a qa/execution-roadmap.md row is «Not started»
 # or «In progress», a Critical/High defect in qa/defects/ is Open or InProgress, or an open defect lacks its Jira bug
 # (jira_issue). A workflow of its own, not a job of verify.yml: the aggregate `verify` job asserts exactly ten required
-# checks by constitution (FR-490), so adding one there needs an amendment. pr-merge.sh does not read this check; the
-# person releasing develop → main must see it green (run `bash scripts/qa-release-gate.sh` locally the same way).
+# checks by constitution (FR-490), so adding one there needs an amendment. pr-merge.sh does not read this check's result, but it
+# re-reads the gate's live part (`qa-release-gate.sh --open-prs-only`: open qa/* pull requests) right before merging into
+# main; the person releasing develop → main must see this check green (run `bash scripts/qa-release-gate.sh` locally).
 name: qa-release-gate
 
 on:
@@ -12,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read # check 4 of the gate lists the open QA pull requests
 
 concurrency:
   group: qa-release-gate-${{ github.ref }}
@@ -22,9 +24,12 @@ jobs:
     name: Compuerta de QA de caja negra (PR a main)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Roadmap y defectos de QA (scripts/qa-release-gate.sh)
+      - name: Roadmap, defectos y PR de QA abiertos (scripts/qa-release-gate.sh)
         run: bash scripts/qa-release-gate.sh

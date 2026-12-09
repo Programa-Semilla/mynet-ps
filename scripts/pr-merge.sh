@@ -9,7 +9,7 @@
 # Checks: 1 the PR is open, not a draft, base develop or main; 2 the head SHA is read once (H); 3 a check-run named
 # exactly `ci-ok` of H, from the `CI` run of event pull_request of THIS PR (a workflow_dispatch run does not count), is
 # completed and success (latest completed wins; a tie needs every tied run green);
-# 4 scripts/pr-review-gate.sh <pr> --request passes, then ci-ok is re-read (a re-run during the wait may turn it red or
+# 4 scripts/pr-review-gate.sh <pr> --request passes (for a PR into main, scripts/qa-release-gate.sh --open-prs-only also passes right before merging), then ci-ok is re-read (a re-run during the wait may turn it red or
 # pending; exit 1), then state, draft, base and head are re-read (changed base or head: exit 4; closed or draft: exit 3); 5 `gh pr merge --squash --match-head-commit H`
 # (`--merge` when the base is main: a squash would break the ancestry develop → main).
 # Exit: 0 merged (or dry-run would merge); 1 ci-ok absent, pending or red; 2 Codex review does not pass;
@@ -96,6 +96,14 @@ read -r state2 draft2 base2 head2 <<<"$info2"
 [ "$draft2" = false ] || { log "#$pr became a draft: not merged."; exit 3; }
 [ "$head2" = "$H" ] || { log "the head changed during the verification (was ${H:0:7}): not merged."; exit 4; }
 [ "$base2" = "$base" ] || { log "the base changed from $base to $base2 during the verification: ci-ok and the QA gate were verified for $base; not merged."; exit 4; }
+
+# 4d: a release into main also needs the QA gate's live part: the open-QA-PR inventory can change after the release's CI
+# passed (a qa/register-* or qa/regression-* PR opened later runs CI against develop, so it never re-runs the release's
+# gate). Roadmap and defects (gate checks 1 to 3) were verified by that CI on the head; only the PR list is re-read.
+if [ "$base" = main ] && [ -f "$here/qa-release-gate.sh" ]; then
+  rc=0; out="$(GH_REPO="$repo" bash "$here/qa-release-gate.sh" --open-prs-only 2>&1)" || rc=$?
+  if [ "$rc" != 0 ]; then printf '%s\n' "$out" >&2; log "the QA gate sees open QA work: not merged."; exit 1; fi
+fi
 
 if $dry; then log "dry-run: #$pr would be merged at ${H:0:7}."; exit 0; fi
 
