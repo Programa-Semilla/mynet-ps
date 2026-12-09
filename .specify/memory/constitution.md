@@ -505,6 +505,22 @@ Binding across features. A feature departing from one needs an amendment.
 - **W.7** Every feature ends with a review against this constitution whose findings, and the fate of
   each, are recorded in `specs/<feature>/review-findings.md`; deliberate departures from the spec are
   recorded in `deviations.md`.
+- **W.8** A pull request merges only through `bash scripts/pr-merge.sh <n>`, which requires the
+  `verify` check green on the head commit and the Codex review gate (`scripts/pr-review-gate.sh`:
+  the head commit reviewed, every finding fixed or answered on its thread), then squash-merges with
+  `--match-head-commit` (`--merge` for `develop` → `main`). A hand-typed `gh pr merge`, `--admin` or
+  the web button, and `--no-verify` on a hook, are prohibited. A release (`develop` → `main`) and
+  anything against production need the project owner.
+- **W.9** A feature is accepted only after black-box QA: once it merges, `/speckit-spex-finish`
+  registers it in `qa/execution-roadmap.md` and an isolated session that knows nothing of the
+  implementation runs the pass (`qa/CLAUDE.md`). Defects are mirrored as Jira bugs, never GitHub
+  issues. A PR into `main` MUST NOT merge while a roadmap row is «Not started» or «In progress», a
+  Critical or High defect is open, or a confirmed open defect has no Jira bug
+  (`scripts/qa-release-gate.sh`, workflow `qa-release-gate`).
+- **W.10** Delivery is tracked in Jira project RS, shared with the other Programa Semilla products
+  and distinguished by Product «MyNet»: `/speckit-jira-plan` (the `after_tasks` hook) creates the
+  epic, stories and phase subtasks; PR titles carry the RS keys they deliver
+  (`docs/runbooks/jira-delivery.md`).
 
 ### Constitution Check (for `/speckit-plan`)
 
@@ -565,4 +581,4 @@ Complexity Tracking with the simpler alternative and why it was rejected, or the
   - `CLAUDE.md` — runtime guidance for AI-assisted sessions. It MUST stay consistent with this
     document and MUST NOT carry plans, session tasks, progress updates or invented requirements.
 
-**Version**: 6.0.0 | **Ratified**: 2026-08-04 | **Last Amended**: 2026-09-24
+**Version**: 6.1.0 | **Ratified**: 2026-08-04 | **Last Amended**: 2026-12-09
