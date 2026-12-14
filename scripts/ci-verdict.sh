@@ -11,13 +11,17 @@
 #                                   each job's `if:` reads it), from the same table; needs no NEEDS_JSON
 #   scripts/ci-verdict.sh --expected  prints the names of the expected jobs (tests)
 # Inputs (environment):
-#   typecheck lint unit component contract migrations build integration accessibility e2e scripts
-#                 areas from scripts/ci-changes.sh (outputs of `changes`): true|false, required
-#   EVENT         github.event_name (pull_request | push | schedule | workflow_dispatch), required
+#   typecheck lint unit component contract migrations build integration accessibility e2e scripts pipeline
+#                 areas from scripts/ci-changes.sh (outputs of `changes`): true|false, required. `pipeline` is not a job:
+#                 the CI definition changed, so a pull request also runs e2e.
+#   EVENT         github.event_name (pull_request | push | workflow_dispatch), required. `schedule` is invalid: the
+#                 scheduled run only dispatches the nightly (NIGHTLY) and runs no check.
 #   REF           github.ref (refs/heads/main decides the release push)
 #   E2E_INPUT     workflow_dispatch input `e2e`: true|false|empty (empty = false)
+#   NIGHTLY       workflow_dispatch input `nightly`: true only on a workflow_dispatch of develop (else exit 2); the
+#                 nightly runs end-to-end (empty = false)
 #   SKIP          true when the nightly found develop unchanged since its last green run: nothing but `changes` is
-#                 expected (empty = false)
+#                 expected; valid only with NIGHTLY=true (else exit 2) (empty = false)
 #   REUSED        false|pr|develop (empty = false): output `reused` of `changes`, the reuse decision of this run.
 #                 pr       only on a push to develop (scripts/ci-reuse-pr.sh): the merged PR's head had the same tree
 #                          and a green `verify`, so the fast lane is not expected; integration/accessibility still are.
@@ -32,8 +36,9 @@
 #   fast lane     typecheck lint test-unit test-component contract build test-scripts: when their area is touched, on
 #                 every event, unless REUSED (pr or develop) says a green run already checked this exact tree.
 #   integration, accessibility: their area, never on a pull_request, nor on a release reusing develop (REUSED=develop).
-#   e2e           not by area: on schedule (the nightly), on a push to main (the release, gates deploy-prod) and on a
-#                 manual run with e2e=true. Never on a pull_request or a push to develop.
+#   e2e           not by area: on the nightly, on a push to main (the release, gates deploy-prod), on a manual run with
+#                 e2e=true, and on a pull_request that changes the CI definition (pipeline=true), so a broken e2e job
+#                 is seen before main. Never on a push to develop.
 #   migrations    its area (fast lane: not under reuse), or whenever integration, accessibility or e2e run (they `need` it: a skipped migrations
 #                 would skip them).
 # Exit: 0 green; 1 red; 2 invalid input (never green by error).
@@ -42,20 +47,28 @@ set -euo pipefail
 
 known_jobs=(changes typecheck lint test-unit test-component contract migrations build test-integration
   test-accessibility test-e2e test-scripts)
-areas=(typecheck lint unit component contract migrations build integration accessibility e2e scripts)
+areas=(typecheck lint unit component contract migrations build integration accessibility e2e scripts pipeline)
 
 for a in "${areas[@]}"; do
   v="${!a:-}"
   case "$v" in true | false) ;; *) echo "ci-verdict: area «$a» must be true or false, got «$v»" >&2; exit 2 ;; esac
 done
 event="${EVENT:-}"
-case "$event" in pull_request | push | schedule | workflow_dispatch) ;;
-  *) echo "ci-verdict: EVENT must be pull_request, push, schedule or workflow_dispatch, got «$event»" >&2; exit 2 ;; esac
+case "$event" in pull_request | push | workflow_dispatch) ;;
+  *) echo "ci-verdict: EVENT must be pull_request, push or workflow_dispatch, got «$event»" >&2; exit 2 ;; esac
 ref="${REF:-}"
 e2e_input="${E2E_INPUT:-false}"
 case "$e2e_input" in true | false) ;; *) echo "ci-verdict: E2E_INPUT must be true, false or empty, got «$e2e_input»" >&2; exit 2 ;; esac
+nightly="${NIGHTLY:-false}"
+case "$nightly" in true | false) ;; *) echo "ci-verdict: NIGHTLY must be true, false or empty, got «$nightly»" >&2; exit 2 ;; esac
+if [ "$nightly" = true ] && { [ "$event" != workflow_dispatch ] || [ "$ref" != refs/heads/develop ]; }; then
+  echo "ci-verdict: NIGHTLY=true is only valid on a workflow_dispatch of develop (EVENT=$event, REF=${ref:-})" >&2; exit 2
+fi
 skip="${SKIP:-false}"
 case "$skip" in true | false) ;; *) echo "ci-verdict: SKIP must be true, false or empty, got «$skip»" >&2; exit 2 ;; esac
+if [ "$skip" = true ] && [ "$nightly" != true ]; then
+  echo "ci-verdict: SKIP=true is only valid on the nightly (NIGHTLY=true)" >&2; exit 2
+fi
 reused="${REUSED:-false}"
 case "$reused" in
   false) ;;
@@ -70,8 +83,9 @@ reuse_from="${REUSE_FROM:-}"
 fast_ok() { [ "$reused" = false ]; }                                  # the fast lane, unless reused
 slow_ok() { [ "$event" != pull_request ] && [ "$reused" != develop ]; } # integration, accessibility
 e2e_event() {
-  [ "$event" = schedule ] || { [ "$event" = push ] && [ "$ref" = refs/heads/main ]; } ||
-    { [ "$event" = workflow_dispatch ] && [ "$e2e_input" = true ]; }
+  [ "$nightly" = true ] || { [ "$event" = push ] && [ "$ref" = refs/heads/main ]; } ||
+    { [ "$event" = workflow_dispatch ] && [ "$e2e_input" = true ]; } ||
+    { [ "$event" = pull_request ] && [ "$pipeline" = true ]; }
 }
 expected_for() { # <job> -> 0 when the job must succeed
   [ "$1" = changes ] && return 0
@@ -141,7 +155,7 @@ verdict="VERDE"; [ "$red" = 0 ] || verdict="ROJO"
 area_line=""; for a in "${areas[@]}"; do area_line+="$a=${!a} "; done
 {
   echo "### Veredicto de CI: $verdict"
-  echo "Evento=$event · ref=${ref:-n/a} · e2e manual=$e2e_input · nocturno sin cambios=$skip · reutilizado=$reused"
+  echo "Evento=$event · ref=${ref:-n/a} · e2e manual=$e2e_input · nocturno=$nightly · nocturno sin cambios=$skip · reutilizado=$reused"
   [ -z "$reuse_from" ] || echo "Reutilizado de: $reuse_from"
   echo "Áreas: ${area_line% }"
   echo

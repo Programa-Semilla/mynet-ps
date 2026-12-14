@@ -20,7 +20,6 @@ cat > "$work/bin/gh" <<'STUB'
 [ ! -f "$FIX/fail" ] || { echo "gh: HTTP 502" >&2; exit 1; }
 args="$*"
 case "$args" in
-  *"/actions/workflows/verify.yml/runs?event=schedule"*) if [ -f "$FIX/nightly.json" ]; then cat "$FIX/nightly.json"; else echo '{"total_count": 0, "workflow_runs": []}'; fi ;;
   *"/actions/workflows/verify.yml/runs?"*) cat "$FIX/runs.json" ;;     # --paginate: pages concatenated
   *"/actions/runs/"*"/artifacts"*) id="$(sed -E 's#.*/actions/runs/([0-9]+)/artifacts.*#\1#' <<<"$args")"; cat "$FIX/artifacts-$id.json" ;;
   *"/check-runs?"*) cat "$FIX/checks.json" ;;
@@ -92,31 +91,11 @@ is 'a newer red run of another tree: reuse' "$YES"
 runs "$GREEN" "$(run 11 "$d2b" push completed failure $T2 1 $T2 develop-x)"
 is 'near miss: a red run of branch develop-x is not a develop run: reuse' "$YES"
 
-# Nightlies: head_branch main and main's sha; the develop commit they tested is in the artifact name.
-nightly() { page "$#" "$@" > "$FIX/nightly.json"; }
-art() { printf '{"total_count": %s, "artifacts": [%s]}\n' "$(($# - 1))" "$(shift; for n in "$@"; do printf '{"name": "%s"},' "$n"; done | sed 's/,$//')" > "$FIX/artifacts-$1.json"; }
-runs "$GREEN"
-nightly "$(run 70 "$m0" schedule completed failure $T2 1 $T2 main)"
-art 70 "nightly-develop-$d2b" e2e-results
-is 'a red nightly newer than the chosen run tested the same tree: no reuse' reused=false
-art 70 "nightly-develop-$d1"
-is 'a red nightly of another tree: reuse' "$YES"
-art 70 e2e-results
-is 'a red nightly without its nightly-develop artifact (tree unknown): no reuse' reused=false
-art 70 "nightly-develop-${d2b}x" "nightly-develop-$d1"
-is 'near miss: nightly-develop-<sha>x is not the tested commit (the other tree counts): reuse' "$YES"
-art 70 "nightly-develop-$ghost"
-is 'a red nightly whose tested commit cannot be fetched: no reuse' reused=false
-nightly "$(run 70 "$m0" schedule completed success $T2 1 $T2 main)"
-art 70 "nightly-develop-$d2b"
-is 'a GREEN nightly of the same tree: reuse' "$YES"
-nightly "$(run 70 "$m0" schedule completed failure $T0 1 $T0 main)"
-is 'a red nightly OLDER than the chosen run: reuse' "$YES"
-nightly "$(run 70 "$m0" schedule completed failure $T2 1 $T2 main)"
-art 70 "nightly-develop-$d2b"
-page 2 "$(run 70 "$m0" schedule completed failure $T2 1 $T2 main)" > "$FIX/nightly.json"
-is 'nightly runs that do not add up to total_count: no reuse' reused=false
-rm "$FIX/nightly.json"
+# The nightly is a workflow_dispatch of develop (the scheduled run only dispatches it): rule 4 covers it by head_sha.
+runs "$GREEN" "$(run 11 "$d2b" workflow_dispatch completed failure $T2)"
+is 'a red nightly (dispatch of develop) newer than the chosen run, same tree: no reuse' reused=false
+runs "$GREEN" "$(run 11 "$m0" schedule completed failure $T2 1 $T2 main)"
+is 'a scheduled run (main, it only dispatches) is not read: reuse' "$YES"
 runs "$(run 10 "$d2" push completed success 2026-11-29T10:00:00Z)"
 is 'the only green run is older than 14 days: no reuse' reused=false
 runs "$GREEN" "$(run 12 "$d2" workflow_dispatch completed success $T2)"

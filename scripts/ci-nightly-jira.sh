@@ -17,7 +17,7 @@
 #   failing tests is a broken environment, not ten bugs: one Bug «E2E nocturno: N pruebas fallan» listing them.
 #
 # Bug (conventions of scripts/qa-jira-bug.sh): project RS, type Bug (10010), Product «MyNet» (customfield_10044),
-# priority High, labels `e2e-nightly` and `mynet`; summary «E2E nocturno: <identity>» cut at 250 characters (Jira's cap is
+# priority High, labels `e2e-nightly` and `mynet`; summary «E2E nocturno: <identity>» cut at 250 characters and right-trimmed (Jira's cap is
 # 255; two identities equal in their first 250 characters become one bug listing both). Dedupe: every open
 # (statusCategory != Done) RS bug labelled e2e-nightly AND mynet (RS is shared with other products, which use
 # e2e-nightly too), all pages, then the exact summary here (never Jira's ~, which is tokenized and fuzzy).
@@ -69,6 +69,7 @@ else
   n=0
   for t in "${failing[@]}"; do
     s="E2E nocturno: ${t%%$'\t'*}"; s="${s:0:250}"
+    s="${s%"${s##*[![:space:]]}"}" # Jira trims a summary: a cut that ends in a space must not differ from the stored one
     line="${t%%$'\t'*} — ${t#*$'\t'}"
     if [ -n "${by_summary[$s]+x}" ]; then by_summary[$s]+="\\n$line"; else by_summary[$s]="$line"; order[$n]="$s"; n=$((n + 1)); fi
   done
@@ -119,20 +120,21 @@ jira_error() { jq -r '[(.errorMessages // [])[], ((.errors // {}) | to_entries[]
 
 # Every open MyNet e2e-nightly bug, all pages (/search/jql pages with nextPageToken until isLast).
 jql="project = ${PROJECT_KEY} AND issuetype = ${BUG_TYPE_ID} AND labels = \"${LABEL}\" AND labels = \"${REPO_LABEL}\" AND statusCategory != Done ORDER BY created ASC"
-: > "$tmp/open.tsv"; token=""
+: > "$tmp/open.jsonl"; token=""
 for _ in $(seq 1 50); do
   q="jql=$(jq -rn --arg q "$jql" '$q | @uri')&fields=summary&maxResults=100"
   [ -z "$token" ] || q+="&nextPageToken=$(jq -rn --arg t "$token" '$t | @uri')"
   jira GET "/rest/api/3/search/jql?$q"
   [ "$http_code" = 200 ] || { echo "ci-nightly-jira: búsqueda en Jira falló (HTTP $http_code): $(jira_error)" >&2; exit 1; }
-  jq -r '.issues[]? | [.key, .fields.summary] | @tsv' "$tmp/resp" >> "$tmp/open.tsv"
+  # Raw JSON objects, compared in jq below: no @tsv/awk escaping of a backslash or a tab in a summary.
+  jq -c '.issues[]? | {key, summary: .fields.summary}' "$tmp/resp" >> "$tmp/open.jsonl"
   token="$(jq -r 'if .isLast == false then (.nextPageToken // "") else "" end' "$tmp/resp")"
   [ -n "$token" ] || break
 done
 
 for p in "${plan[@]}"; do
   IFS=$'\t' read -r summary tests <<<"$p"
-  key="$(awk -F'\t' -v s="$summary" '$2 == s {print $1; exit}' "$tmp/open.tsv")"
+  key="$(jq -rs --arg s "$summary" 'map(select(.summary == $s)) | .[0].key // empty' "$tmp/open.jsonl")"
   if [ -n "$key" ]; then
     jq -nc --arg run "$run_url" --arg sha "$sha" '{body: {type: "doc", version: 1, content: [{type: "paragraph", content: [
       {type: "text", text: "Sigue fallando en el nocturno (commit \($sha)): "}, {type: "text", text: $run, marks: [{type: "link", attrs: {href: $run}}]}]}]}}' > "$tmp/comment.json"
@@ -149,6 +151,6 @@ for p in "${plan[@]}"; do
     k="$(jq -r '.key' "$tmp/resp")"
     echo "creado ${k} ${summary}"
     echo "::warning title=Jira::Nocturno rojo: ${k} ${base_url}/browse/${k}"
-    printf '%s\t%s\n' "$k" "$summary" >> "$tmp/open.tsv"
+    jq -nc --arg k "$k" --arg s "$summary" '{key: $k, summary: $s}' >> "$tmp/open.jsonl"
   fi
 done

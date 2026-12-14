@@ -82,7 +82,8 @@ docs/record/       frozen history
   diff (`scripts/ci-areas.sh` over `scripts/ci-changes.sh`) and `scripts/ci-verdict.sh` plans the jobs and
   gives the single verdict (`verify` on PRs, `verify-push` otherwise). PRs run only the fast checks of the
   touched areas; a push to `develop` adds integration and accessibility; end-to-end runs nightly on
-  `develop` (08:00 UTC) and on every push to `main`, before `deploy-prod`. A later push to a PR runs only what changed
+  `develop` (08:00 UTC: the scheduled run only dispatches `verify.yml` on `develop` with `nightly=true`) and on
+  every push to `main`, before `deploy-prod`; a PR that changes `verify.yml` or `scripts/ci-*` also runs it. A later push to a PR runs only what changed
   since its last green `verify`; a push to `develop` or `main` whose tree a green run already checked skips those checks
   (`scripts/ci-pr-areas.sh`, `ci-reuse-pr.sh`, `ci-reuse-develop.sh`; e2e on `main` never reuses). Before a release to `main`, the
   last nightly — or `gh workflow run verify.yml --ref develop -f motivo="…" -f e2e=true` — must be green

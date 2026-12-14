@@ -48,7 +48,10 @@ classify() {
   cat "$tmp/changed" >&2
   if grep -qE '^(\.github/workflows/|scripts/ci-[^/]*\.sh$|scripts/lib/ci-ok-runs\.sh$)' "$tmp/changed"; then
     echo "ci-pr-areas: CI itself changed: every area" >&2
-    bash "$here/ci-changes.sh" --all
+    # `--all` leaves pipeline=false; keep what the paths say (verify.yml or a CI script: the PR also runs e2e).
+    local pipeline
+    pipeline="$(bash "$here/ci-changes.sh" < "$tmp/changed" | sed -n 's/^pipeline=//p')"
+    bash "$here/ci-changes.sh" --all | sed "s/^pipeline=false\$/pipeline=${pipeline:-true}/"
   else
     bash "$here/ci-changes.sh" < "$tmp/changed"
   fi
@@ -80,7 +83,7 @@ hex "$tree" || whole "cannot read the tree of $merge"
 
 # Runs of this PR's branch, every page; filtered here (the query string is not trusted): event pull_request, completed,
 # this PR number and this base ref; newest first by run_number, then id.
-gh api --paginate "repos/$repo/actions/workflows/verify.yml/runs?event=pull_request&branch=$head_ref&status=completed&per_page=100" \
+gh api --paginate "repos/$repo/actions/workflows/verify.yml/runs?event=pull_request&branch=$(jq -rn --arg b "$head_ref" '$b | @uri')&status=completed&per_page=100" \
   > "$tmp/pages" 2>/dev/null || whole "cannot list the runs of #$pr"
 runs="$(jq -rs --argjson pr "$pr" --arg b "$base_ref" --arg hr "$head_ref" '[.[].workflow_runs[]?
     | select(.event == "pull_request" and .status == "completed" and .head_branch == $hr

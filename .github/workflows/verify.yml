@@ -28,11 +28,15 @@ name: verify
 #   - push to main (the release): everything, e2e included; deploy-prod needs it green. The fast
 #     lane, integration and accessibility are skipped when a green develop `verify-push` run had
 #     the same tree and no later run with it went red (reuse); e2e always runs.
-#   - schedule (the nightly, 08:00 UTC = 02:00 Costa Rica): everything on develop, e2e included,
-#     unless develop has not changed since the last green nightly. A red nightly files Jira bugs
-#     (scripts/ci-nightly-jira.sh). `schedule` runs from the DEFAULT branch (main), so it starts
-#     firing only once this file is released to main, and every job checks out develop explicitly.
-#   - workflow_dispatch: `motivo` (shown in the run name), `completo` (everything), `e2e`.
+#   - pull_request that changes the CI definition (verify.yml, scripts/ci-*.sh): also e2e, so a
+#     broken e2e job is seen on the PR and not first on main.
+#   - the nightly (08:00 UTC = 02:00 Costa Rica): the `schedule` run does nothing but dispatch this
+#     workflow on develop (`nightly=true`, `e2e=true`), so the nightly runs develop's own workflow
+#     and scripts. Everything, e2e included, unless develop has not changed since the last green
+#     nightly. A red nightly files Jira bugs (scripts/ci-nightly-jira.sh). `schedule` runs from the
+#     DEFAULT branch (main), so it starts firing only once this file is released to main.
+#   - workflow_dispatch: `motivo` (shown in the run name), `completo` (everything), `e2e`,
+#     `nightly` (used by the scheduled dispatch).
 #
 # The aggregate `verify` (pull requests) and `verify-push` (every other event) jobs stay the single
 # verdict: scripts/ci-verdict.sh refuses success unless every job the table expects for these areas
@@ -80,9 +84,9 @@ on:
   push:
     branches: [develop, main]
   # The nightly (constitution 8.0.0): 08:00 UTC = 02:00 in Costa Rica. GitHub runs `schedule`
-  # only from the default branch (main) with github.sha = main's tip, so the `changes` job checks
-  # out develop and hands its commit to every job (output `tested`). Scheduled runs may be delayed
-  # or dropped under load (docs/record/ci-external-facts.md).
+  # only from the default branch (main) with github.sha = main's tip, so the scheduled run only
+  # dispatches this workflow on develop (job `nightly`); every check job skips on `schedule`.
+  # Scheduled runs may be delayed or dropped under load (docs/record/ci-external-facts.md).
   schedule:
     - cron: '0 8 * * *'
   workflow_dispatch:
@@ -101,12 +105,18 @@ on:
         required: false
         type: boolean
         default: false
+      nightly:
+        description: 'The nightly (set by the scheduled dispatch): skip if develop is unchanged since the last green nightly; file Jira bugs when red'
+        required: false
+        type: boolean
+        default: false
 
 # A manual run is named after its reason; every other event keeps GitHub's default name (an
 # empty run-name falls back to the commit message or PR title).
 run-name: >-
-  ${{ github.event_name == 'workflow_dispatch' && format('verify (manual): {0}', inputs.motivo)
-  || github.event_name == 'schedule' && 'verify (nightly, develop)' || '' }}
+  ${{ github.event_name == 'workflow_dispatch' && inputs.nightly && 'verify (nightly, develop)'
+  || github.event_name == 'workflow_dispatch' && format('verify (manual): {0}', inputs.motivo)
+  || github.event_name == 'schedule' && 'verify (nightly dispatch)' || '' }}
 
 # A superseded PULL REQUEST run tells a reviewer nothing — cancel it. A PUSH run is never
 # cancelled: it is the run that deploys, and `deploy.sh` raises the maintenance flag mid-script,
@@ -144,6 +154,27 @@ env:
   AUTH_ATTEMPT_HASH_KEY: preview-only-attempt-key-not-a-secret
 
 jobs:
+  # ── The scheduled run: dispatch the nightly on develop, nothing else (constitution 8.0.0) ──
+  #
+  # A scheduled run starts from main's workflow and commit; running checks there would mix main's
+  # workflow with develop's code. `workflow_dispatch` created with GITHUB_TOKEN does start a run
+  # (an exception to the no-recursive-runs rule; docs/record/ci-external-facts.md), and needs
+  # `actions: write`.
+  nightly:
+    name: nightly
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule'
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: dispatch the nightly on develop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run verify.yml --repo "$GITHUB_REPOSITORY" --ref develop
+          -f motivo=nightly -f e2e=true -f nightly=true
+
   # ── Areas and plan (constitution 8.0.0) ────────────────────────────────────────────────
   #
   # Decides what this run must check: scripts/ci-areas.sh (what changed for this event, through
@@ -157,6 +188,8 @@ jobs:
   changes:
     name: changes
     runs-on: ubuntu-latest
+    # Never on `schedule` (job `nightly` above dispatches the real run): every check job needs this one.
+    if: github.event_name != 'schedule'
     timeout-minutes: 5
     # `actions: read` lists runs, jobs and the last green nightly's artifacts; `checks: read` reads
     # check runs and the `ci-pr-tested` annotation of a PR's last green run; `pull-requests: read`
@@ -178,9 +211,10 @@ jobs:
       accessibility: ${{ steps.areas.outputs.accessibility }}
       e2e: ${{ steps.areas.outputs.e2e }}
       scripts: ${{ steps.areas.outputs.scripts }}
+      pipeline: ${{ steps.areas.outputs.pipeline }}
       base: ${{ steps.areas.outputs.base }}
       skip: ${{ steps.areas.outputs.skip }}
-      # The commit every job checks out: develop's HEAD on the nightly, empty (the event's own
+      # The commit every job checks out: the nightly pins its own github.sha, empty (the event's own
       # commit) otherwise.
       tested: ${{ steps.areas.outputs.tested }}
       # false | pr | develop: what this run reuses (scripts/ci-verdict.sh REUSED decides the skips).
@@ -200,7 +234,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
           # pull_request: the merge commit and its base parent (HEAD^1..HEAD is the PR's diff; the
           # last green run's commits are fetched by sha). push (develop: the history back to the
           # last green run and the merged PR's head; main: the develop commits whose trees are
@@ -214,8 +247,9 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          SHA: ${{ github.event_name != 'schedule' && github.sha || '' }}
+          SHA: ${{ github.sha }}
           COMPLETO: ${{ github.event_name == 'workflow_dispatch' && inputs.completo || 'false' }}
+          NIGHTLY: ${{ github.event_name == 'workflow_dispatch' && inputs.nightly || 'false' }}
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -242,9 +276,11 @@ jobs:
           accessibility: ${{ steps.areas.outputs.accessibility }}
           e2e: ${{ steps.areas.outputs.e2e }}
           scripts: ${{ steps.areas.outputs.scripts }}
+          pipeline: ${{ steps.areas.outputs.pipeline }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           E2E_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e || 'false' }}
+          NIGHTLY: ${{ github.event_name == 'workflow_dispatch' && inputs.nightly || 'false' }}
           SKIP: ${{ steps.areas.outputs.skip }}
           REUSED: ${{ steps.areas.outputs.reused }}
           REUSE_FROM: ${{ steps.areas.outputs.reuse_from }}
@@ -260,12 +296,12 @@ jobs:
             echo "::notice title=Reuse::same tree as ${REUSE_FROM}: the checks it passed are skipped (reused=${REUSED})."
           fi
       # The develop commit this nightly tests, as an artifact name: the next nightly reads it from
-      # the last GREEN scheduled run to skip when develop has not moved (scripts/ci-areas.sh).
+      # the last GREEN nightly run to skip when develop has not moved (scripts/ci-areas.sh).
       - name: record the nightly's develop commit
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'workflow_dispatch' && inputs.nightly
         run: echo "${{ steps.areas.outputs.tested }}" > nightly-develop.txt
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'workflow_dispatch' && inputs.nightly
         with:
           name: nightly-develop-${{ steps.areas.outputs.tested }}
           path: nightly-develop.txt
@@ -1058,16 +1094,18 @@ jobs:
           accessibility: ${{ needs.changes.outputs.accessibility || 'true' }}
           e2e: ${{ needs.changes.outputs.e2e || 'true' }}
           scripts: ${{ needs.changes.outputs.scripts || 'true' }}
+          pipeline: ${{ needs.changes.outputs.pipeline || 'false' }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
         run: bash scripts/ci-verdict.sh
 
   # The verdict of every other event: push (deploy-uat and deploy-prod need it), the nightly and
-  # manual runs. Same script and table as `verify`; its name is kept for the deploy jobs.
+  # manual runs. Same script and table as `verify`; its name is kept for the deploy jobs. Not on
+  # `schedule`: that run only dispatches the nightly.
   verify-push:
     name: verify-push
     runs-on: ubuntu-latest
-    if: always() && github.event_name != 'pull_request'
+    if: always() && github.event_name != 'pull_request' && github.event_name != 'schedule'
     needs:
       - changes
       - typecheck
@@ -1100,9 +1138,11 @@ jobs:
           accessibility: ${{ needs.changes.outputs.accessibility || 'true' }}
           e2e: ${{ needs.changes.outputs.e2e || 'true' }}
           scripts: ${{ needs.changes.outputs.scripts || 'true' }}
+          pipeline: ${{ needs.changes.outputs.pipeline || 'false' }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           E2E_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e || 'false' }}
+          NIGHTLY: ${{ github.event_name == 'workflow_dispatch' && inputs.nightly || 'false' }}
           SKIP: ${{ needs.changes.outputs.skip || 'false' }}
           # A failed `changes` leaves it empty: no reuse, everything expected.
           REUSED: ${{ needs.changes.outputs.reused || 'false' }}
@@ -1112,14 +1152,14 @@ jobs:
       # duplicating an open one (scripts/ci-nightly-jira.sh). Without the Jira variables it warns
       # and the run stays red.
       - name: fetch the nightly's test reports
-        if: failure() && github.event_name == 'schedule'
+        if: failure() && github.event_name == 'workflow_dispatch' && inputs.nightly
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           pattern: '*-results'
           path: nightly-results
       - name: file the red nightly in Jira
-        if: failure() && github.event_name == 'schedule'
+        if: failure() && github.event_name == 'workflow_dispatch' && inputs.nightly
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1135,7 +1175,10 @@ jobs:
   deploy-uat:
     name: deploy-uat
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    # `!cancelled()` and an explicit result: with the implicit success(), a job is skipped when ANY
+    # transitive ancestor was skipped (actions/runner#491), and a policy skip (e.g. test-e2e on a
+    # develop push) is normal now. verify-push's own success is the gate.
+    if: ${{ !cancelled() && needs.verify-push.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
     needs: [verify-push]
     environment: uat
     # ═════════════════════════════════════════════════════════════════════════════════════════
@@ -1335,7 +1378,10 @@ jobs:
   deploy-prod:
     name: deploy-prod
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # `!cancelled()` and an explicit result: with the implicit success(), a job is skipped when ANY
+    # transitive ancestor was skipped (actions/runner#491), and a policy skip (e.g. test-e2e on a
+    # develop push) is normal now. verify-push's own success is the gate.
+    if: ${{ !cancelled() && needs.verify-push.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     needs: [verify-push]
     environment: prod
     # Its own group, cancellation off — see `deploy-uat` for why.

@@ -189,12 +189,13 @@ real API from leaking into every component.
 - **VII.9** **When each check runs.** `.github/workflows/verify.yml` classifies the changed files
   (`scripts/ci-changes.sh`) and plans its jobs from one table (`scripts/ci-verdict.sh`):
   a pull request (draft or not) runs only the fast checks whose areas it touches — typecheck, lint,
-  unit, component, contract, migrations, build, script tests — and never integration, accessibility
-  or end-to-end; the push to `develop` runs the areas changed since the last green `develop` run,
+  unit, component, contract, migrations, build, script tests — and never integration or
+  accessibility, nor end-to-end unless it changes the CI definition itself (the workflow or its
+  `scripts/ci-*` scripts); the push to `develop` runs the areas changed since the last green `develop` run,
   integration and accessibility included, and no end-to-end; the push to `main` (a release) runs
-  everything, end-to-end included, and the production deploy depends on it; a nightly run tests
-  `develop` in full, end-to-end included, unless `develop` has not changed since the last green
-  nightly; a manual run may ask for everything or for end-to-end. The aggregate verdict (`verify` on
+  everything, end-to-end included, and the production deploy depends on it; the nightly — a manual run of
+  `develop` that the scheduled run dispatches, so it uses `develop`'s own workflow — tests `develop`
+  in full, end-to-end included, unless `develop` has not changed since the last green nightly; a manual run may ask for everything or for end-to-end. The aggregate verdict (`verify` on
   pull requests, `verify-push` otherwise) accepts a skipped job only where that table justifies it.
   A path no rule of the classifier knows runs every check. **Reuse of an identical tree**: a later
   push to a pull request runs only what changed since that pull request's last green `verify`; the

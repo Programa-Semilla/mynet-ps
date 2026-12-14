@@ -71,12 +71,13 @@ while [ $# -gt 0 ]; do
 done
 echo "$method $url" >> "$STUB_DIR/calls"
 [ -z "$data" ] || cp "$data" "$STUB_DIR/body-$(wc -l < "$STUB_DIR/calls")"
+if [ -f "$STUB_DIR/search.json" ] && [[ "$url" == *search/jql* ]]; then cp "$STUB_DIR/search.json" "$out"; printf 200; exit 0; fi
 case "$method $url" in
   GET*search/jql*nextPageToken=p2*)
     echo '{"issues":[{"key":"RS-9","fields":{"summary":"E2E nocturno: agenda.spec.ts › Two"}}],"isLast":true}' > "$out"; printf 200 ;;
   GET*search/jql*)
     echo '{"issues":[{"key":"RS-8","fields":{"summary":"E2E nocturno: agenda.spec.ts › Tw"}}],"isLast":false,"nextPageToken":"p2"}' > "$out"; printf 200 ;;
-  POST*/issue/RS-9/comment) echo '{}' > "$out"; printf 201 ;;
+  POST*/issue/RS-[0-9]*/comment) echo '{}' > "$out"; printf 201 ;;
   POST*/rest/api/3/issue) n=$(( $(cat "$STUB_DIR/created" 2>/dev/null || echo 76) + 1 )); echo "$n" > "$STUB_DIR/created"
     echo "{\"key\":\"RS-$n\"}" > "$out"; printf 201 ;;
   *) echo '{}' > "$out"; printf 500 ;;
@@ -99,6 +100,27 @@ jq -e '.fields.customfield_10044.value == "MyNet" and .fields.issuetype.id == "1
   and .fields.priority.name == "High" and (.fields.labels | index("e2e-nightly")) and (.fields.labels | index("mynet"))' "$body" >/dev/null &&
   ok 'bug fields: RS, Bug 10010, Product MyNet, High, labels' || ko "fields: $(cat "$body")"
 ! grep -rq 'secret-token' "$work/calls" "$work"/body-* <<<"$out" && ! grep -q 'secret-token' <<<"$out" && ok 'the token is never printed nor sent in a body' || ko 'token leaked'
+
+# --- a backslash in a title: the dedupe compares the raw summary (no awk -v / @tsv escape processing) ---
+mkdir -p "$work/bs"
+printf '%s' '{"suites":[{"title":"b.spec.ts","specs":[{"title":"path C:\\tmp\\new","tests":[{"projectName":"chromium","status":"unexpected"}]}]}]}' > "$work/bs/results.json"
+printf '%s' '{"issues":[{"key":"RS-4","fields":{"summary":"E2E nocturno: b.spec.ts › path C:\\\\tmp\\\\ne"}},{"key":"RS-5","fields":{"summary":"E2E nocturno: b.spec.ts › path C:\\tmp\\new"}}],"isLast":true}' > "$work/search.json"
+: > "$work/calls"; rm -f "$work/created"
+out="$(PATH="$work/bin:$PATH" JIRA_BASE_URL=https://jira.example.test JIRA_EMAIL=e@x.test JIRA_API_TOKEN=t \
+  bash "$script" "$work/bs" u abc 'test-e2e' 2>&1)" && rc=0 || rc=$?
+[ "$rc" = 0 ] && grep -qF 'comentado RS-5 E2E nocturno: b.spec.ts › path C:\tmp\new' <<<"$out" && ! grep -q '^creado' <<<"$out" &&
+  ok 'a summary with backslashes matches its open bug exactly (the near miss RS-4 does not)' || ko "backslash: $out"
+rm -f "$work/search.json"
+
+# --- a space at character 250: the cut is right-trimmed, as Jira stores it ---
+mkdir -p "$work/sp"
+prefix='E2E nocturno: c.spec.ts › '
+pad="$(printf 'y%.0s' $(seq 1 $((249 - ${#prefix}))))"
+printf '{"suites":[{"title":"c.spec.ts","specs":[{"title":"%s tail that is cut","tests":[{"projectName":"chromium","status":"unexpected"}]}]}]}' "$pad" > "$work/sp/results.json"
+out="$(bash "$script" "$work/sp" u s '' --dry-run)"
+sum="$(jq -r .summary <<<"$out")"
+[ "$sum" = "${prefix}${pad}" ] && [ "${#sum}" = 249 ] && ok 'a cut ending in a space is trimmed (249 characters, no trailing space)' ||
+  ko "trim: «$sum» (${#sum})"
 
 [ "$fails" = 0 ] || { echo "ci-nightly-jira.test: $fails failed"; exit 1; }
 echo "ci-nightly-jira.test: all passed"

@@ -13,11 +13,11 @@ fails=0
 ok() { echo "ok   $1"; }
 ko() { echo "FAIL $1"; fails=$((fails + 1)); }
 
-AREAS=(typecheck lint unit component contract migrations build integration accessibility e2e scripts)
+AREAS=(typecheck lint unit component contract migrations build integration accessibility e2e scripts pipeline)
 JOBS=(changes typecheck lint test-unit test-component contract migrations build test-integration test-accessibility test-e2e test-scripts)
 # areas <true areas…>: exports every area, those named true, the rest false
 areas() { local a; for a in "${AREAS[@]}"; do export "$a=false"; done; for a in "$@"; do export "$a=true"; done; }
-all_areas() { areas "${AREAS[@]}"; }
+all_areas() { areas "${AREAS[@]:0:11}"; } # every job area; pipeline (CI changed) stays false
 needs_json() { # <job=result>…
   local a
   for a in "$@"; do echo "${a%%=*} ${a#*=}"; done |
@@ -32,7 +32,7 @@ results() {
   for j in "$@"; do r[${j%%=*}]="${j#*=}"; done
   for j in "${!r[@]}"; do echo "$j=${r[$j]}"; done
 }
-# run <name> <expected exit> <job=result>… (areas and EVENT/REF/E2E_INPUT/SKIP from the environment)
+# run <name> <expected exit> <job=result>… (areas and EVENT/REF/E2E_INPUT/NIGHTLY/SKIP from the environment)
 run() {
   local name="$1" want="$2"; shift 2
   local code=0
@@ -44,7 +44,7 @@ expected() { bash "$script" --expected | tr '\n' ' ' | sed 's/ $//'; }
 eq() { [ "$2" = "$3" ] && ok "$1" || ko "$1: expected «$3», got «$2»"; }
 
 # --- the event policy ---
-export REF=refs/heads/develop E2E_INPUT='' SKIP=''
+export REF=refs/heads/develop E2E_INPUT='' SKIP='' NIGHTLY=''
 all_areas
 EVENT=pull_request; export EVENT
 eq 'PR, every area: fast lane only (no integration, accessibility, e2e; no migrations needed beyond its area)' "$(expected)" \
@@ -53,9 +53,9 @@ EVENT=push; eq 'push to develop: integration and accessibility, no e2e' "$(expec
   'changes typecheck lint test-unit test-component contract migrations build test-integration test-accessibility test-scripts'
 REF=refs/heads/main; eq 'push to main: everything, e2e included' "$(expected)" "${JOBS[*]}"
 REF=refs/heads/mainline; eq 'near miss: refs/heads/mainline is not main (no e2e)' "$(expected | grep -c test-e2e || true)" 0
-REF=refs/heads/main EVENT=schedule; eq 'schedule: everything' "$(expected)" "${JOBS[*]}"
-SKIP=true; eq 'schedule with develop unchanged: only changes' "$(expected)" changes
-SKIP='' EVENT=workflow_dispatch REF=refs/heads/develop
+REF=refs/heads/develop EVENT=workflow_dispatch NIGHTLY=true; eq 'the nightly (dispatch of develop): everything' "$(expected)" "${JOBS[*]}"
+SKIP=true; eq 'nightly with develop unchanged: only changes' "$(expected)" changes
+SKIP='' NIGHTLY='' EVENT=workflow_dispatch REF=refs/heads/develop
 eq 'manual without e2e: no e2e' "$(expected | grep -c test-e2e || true)" 0
 E2E_INPUT=true; eq 'manual with e2e=true: e2e' "$(expected | grep -c test-e2e)" 1
 areas; eq 'manual e2e=true with no area: e2e and its migrations' "$(expected)" 'changes migrations test-e2e'
@@ -98,10 +98,25 @@ mapfile -t R < <(results success test-e2e=skipped); run 'release: e2e skipped is
 REF=refs/heads/develop
 mapfile -t R < <(results success test-e2e=skipped); run 'develop push: e2e skipped is green' 0 "${R[@]}"
 mapfile -t R < <(results success test-integration=skipped); run 'develop push: integration skipped is red' 1 "${R[@]}"
-EVENT=schedule SKIP=true
+EVENT=workflow_dispatch NIGHTLY=true SKIP=true
 mapfile -t R < <(results skipped); run 'nightly with develop unchanged: green with everything skipped' 0 "${R[@]}"
 SKIP=''
 mapfile -t R < <(results skipped); run 'nightly with changes: skipped jobs are red' 1 "${R[@]}"
+mapfile -t R < <(results success test-e2e=skipped); run 'nightly: e2e skipped is red' 1 "${R[@]}"
+NIGHTLY='' EVENT=push
+
+# --- a pull request that changes the CI definition also runs e2e ---
+EVENT=pull_request REF=refs/heads/develop
+all_areas; export pipeline=true
+eq 'PR changing CI: fast lane plus e2e and its migrations, no integration/accessibility' "$(expected)" \
+  'changes typecheck lint test-unit test-component contract migrations build test-e2e test-scripts'
+mapfile -t R < <(results success test-integration=skipped test-accessibility=skipped test-e2e=skipped)
+run 'PR changing CI: e2e skipped is red' 1 "${R[@]}"
+areas; export pipeline=false
+eq 'PR not changing CI: no e2e' "$(expected | grep -c test-e2e || true)" 0
+EVENT=push REF=refs/heads/develop; all_areas; export pipeline=true
+eq 'push to develop changing CI: still no e2e' "$(expected | grep -c test-e2e || true)" 0
+export pipeline=false
 
 # --- reuse (REUSED): legitimate skips only where the table says so ---
 all_areas; EVENT=push REF=refs/heads/develop REUSED=pr; export REUSED
@@ -128,7 +143,7 @@ mapfile -t R < <(results skipped test-e2e=success); run 'release reused: migrati
 REUSED=''
 mapfile -t R < <(results skipped migrations=success test-e2e=success); run 'release NOT reused: same skips are red' 1 "${R[@]}"
 for bad in 'pull_request refs/heads/develop pr' 'push refs/heads/main pr' 'push refs/heads/develop develop' \
-  'schedule refs/heads/main develop' 'workflow_dispatch refs/heads/develop pr' 'push refs/heads/develop true' \
+  'workflow_dispatch refs/heads/main develop' 'workflow_dispatch refs/heads/develop pr' 'push refs/heads/develop true' \
   'push refs/heads/developx pr'; do
   read -r e r u <<<"$bad"
   code=0; EVENT=$e REF=$r REUSED=$u bash "$script" --plan >/dev/null 2>&1 || code=$?
@@ -143,6 +158,18 @@ code=0; NEEDS_JSON='' bash "$script" >/dev/null 2>&1 || code=$?; eq 'empty NEEDS
 code=0; lint=yes NEEDS_JSON='{}' bash "$script" >/dev/null 2>&1 || code=$?; eq 'area not a boolean: exit 2' "$code" 2
 code=0; EVENT=release NEEDS_JSON='{}' bash "$script" >/dev/null 2>&1 || code=$?; eq 'unknown event: exit 2' "$code" 2
 code=0; E2E_INPUT=yes bash "$script" --plan >/dev/null 2>&1 || code=$?; eq 'E2E_INPUT not a boolean: exit 2' "$code" 2
+for bad in 'push refs/heads/develop' 'pull_request refs/heads/develop' 'workflow_dispatch refs/heads/main' \
+  'workflow_dispatch refs/heads/developx'; do
+  read -r e r <<<"$bad"
+  code=0; EVENT=$e REF=$r NIGHTLY=true bash "$script" --plan >/dev/null 2>&1 || code=$?
+  eq "NIGHTLY=true on $e $r is invalid (exit 2)" "$code" 2
+  code=0; EVENT=$e REF=$r SKIP=true bash "$script" --plan >/dev/null 2>&1 || code=$?
+  eq "SKIP=true without the nightly on $e $r is invalid (exit 2)" "$code" 2
+done
+code=0; EVENT=workflow_dispatch REF=refs/heads/develop SKIP=true bash "$script" --plan >/dev/null 2>&1 || code=$?
+eq 'SKIP=true on a manual (non-nightly) develop run is invalid (exit 2)' "$code" 2
+code=0; EVENT=schedule bash "$script" --plan >/dev/null 2>&1 || code=$?; eq 'schedule is not a verdict event (exit 2)' "$code" 2
+code=0; NIGHTLY=yes bash "$script" --plan >/dev/null 2>&1 || code=$?; eq 'NIGHTLY not a boolean: exit 2' "$code" 2
 
 # --- coherence with verify.yml ---
 # job_block <job>: the lines of that job, from «  <job>:» to the next top-level job.
@@ -160,6 +187,26 @@ for v in verify verify-push; do
   want="$(printf '%s\n' "${JOBS[@]}" | sort | tr '\n' ' ')"
   eq "coherence: $v needs exactly the table's jobs" "$got" "$want"
 done
+
+# The deploy jobs: an implicit success() skips a job when ANY transitive ancestor was skipped (actions/runner#491), and
+# policy skips are normal now, so each deploy must gate on verify-push's own result under !cancelled().
+for d in 'deploy-uat develop' 'deploy-prod main'; do
+  read -r j r <<<"$d"
+  want="    if: \${{ !cancelled() && needs.verify-push.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/$r' }}"
+  b="$(job_block "$j")"
+  grep -qxF "$want" <<<"$b" && grep -qx '    needs: \[verify-push\]' <<<"$b" &&
+    ok "coherence: $j gates on needs.verify-push.result under !cancelled() (refs/heads/$r)" || ko "coherence: $j's if: is not «${want# *}»"
+done
+# The scheduled run only dispatches the nightly; no check job, no verdict runs on it.
+grep -qx "    if: github.event_name != 'schedule'" <<<"$(job_block changes)" && ok 'coherence: changes never runs on schedule' ||
+  ko 'coherence: changes must have if: github.event_name != '"'"'schedule'"'"''
+grep -q "github.event_name != 'schedule'" <<<"$(job_block verify-push | grep '^    if:')" && ok 'coherence: verify-push never runs on schedule' ||
+  ko 'coherence: verify-push runs on schedule'
+b="$(job_block nightly)"
+grep -qx "    if: github.event_name == 'schedule'" <<<"$b" && grep -q 'actions: write' <<<"$b" &&
+  grep -q 'gh workflow run verify.yml --repo "$GITHUB_REPOSITORY" --ref develop' <<<"$b" && grep -q -- '-f nightly=true' <<<"$b" &&
+  grep -q -- '-f e2e=true' <<<"$b" && ok 'coherence: the nightly job only dispatches verify.yml on develop (nightly, e2e)' ||
+  ko "coherence: nightly job: $b"
 
 [ "$fails" = 0 ] || { echo "ci-verdict.test: $fails failed"; exit 1; }
 echo "ci-verdict.test: all passed"

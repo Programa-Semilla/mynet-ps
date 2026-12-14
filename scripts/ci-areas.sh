@@ -4,13 +4,13 @@
 # Ported from the `changes` step of mentoory's ci.yml and its scripts/ci-push-areas.sh.
 #
 #   scripts/ci-areas.sh       run from the checkout (see the fetch depth per event below)
-# Environment: EVENT (github.event_name), REF (github.ref), SHA (github.sha), COMPLETO (workflow_dispatch input:
-#   true|false|empty), GITHUB_REPOSITORY, and GH_TOKEN for `gh api` (the job needs `actions: read`).
+# Environment: EVENT (github.event_name), REF (github.ref), SHA (github.sha), COMPLETO and NIGHTLY (workflow_dispatch
+#   inputs: true|false|empty), GITHUB_REPOSITORY, and GH_TOKEN for `gh api` (the job needs `actions: read`).
 # Prints the ci-changes.sh lines, then:
 #   base=<sha>|all       what the diff was taken from (`all`: no diff, every area)
 #   skip=true|false      true only on a nightly whose develop commit equals the last green nightly's: nothing runs
-#   tested=<sha>         the commit this run tests, every job checks it out (on schedule the develop HEAD, which is NOT
-#                        github.sha: a scheduled run starts on the default branch, main); empty = the event's own commit
+#   tested=<sha>         the commit this run tests, every job checks it out; the nightly pins github.sha (so its
+#                        artifact `nightly-develop-<sha>` names exactly what ran); empty = the event's own commit
 #   reused=false|pr|develop  the reuse decision (scripts/ci-verdict.sh REUSED): `pr` on a push to develop whose merged PR
 #                        had the same tree and a green verify (scripts/ci-reuse-pr.sh); `develop` on a push to main whose
 #                        tree a green develop verify-push run had (scripts/ci-reuse-develop.sh); false otherwise
@@ -30,13 +30,16 @@
 #   push to main        every area (the release; fetch-depth 0). Then scripts/ci-reuse-develop.sh: reused=develop when a
 #                       green develop verify-push run had this tree and no later run with it went red (the fast lane,
 #                       integration and accessibility are then skipped; e2e always runs). Any doubt: reused=false.
-#   schedule            the nightly: HEAD is develop (checkout ref develop). Every area, unless the last successful
-#                       scheduled run carries the artifact `nightly-develop-<this sha>`: then skip=true.
+#   the nightly         a workflow_dispatch on develop with nightly=true (the `schedule` run only dispatches it, so the
+#                       nightly runs develop's own workflow and scripts). Every area, unless the newest successful
+#                       nightly (event workflow_dispatch, branch develop, run name «verify (nightly, develop)») carries
+#                       the artifact `nightly-develop-<this sha>` (exact name): then skip=true. A nightly off develop
+#                       runs every area and never skips (scripts/ci-verdict.sh rejects it).
 #   workflow_dispatch   completo=true -> every area. On develop: as a push to develop. On main: every area. On another
 #                       branch: since its merge base with origin/develop (fetch-depth 0); none -> every area.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-event="${EVENT:?EVENT is required}" ref="${REF:-}" sha="${SHA:-}" completo="${COMPLETO:-false}"
+event="${EVENT:?EVENT is required}" ref="${REF:-}" sha="${SHA:-}" completo="${COMPLETO:-false}" nightly="${NIGHTLY:-false}"
 repo="${GITHUB_REPOSITORY:-}"
 [ -n "$sha" ] || sha="$(git rev-parse HEAD)"
 
@@ -89,17 +92,19 @@ reuse_develop() {
   [ "$r" = true ] && [[ "$c" =~ ^[0-9a-f]{40}$ ]] && [[ "$n" =~ ^[0-9]+$ ]] || return 0
   reused=develop reuse_from="develop $c (run $n)"
 }
-# Newest successful run of verify.yml for <query>, by run_number (the API does not document its order). Prints the
-# run's `<id> <head_sha>`, nothing when there is none; fails when gh fails.
-last_green() { # <query string>
+# Newest successful run of verify.yml of <event> on branch <branch> (and, when given, with run name <title>), by
+# run_number (the API does not document its order). The query filters are re-applied here: the query string is not
+# trusted. Prints the run's `<id> <head_sha>`, nothing when there is none; fails when gh fails.
+last_green() { # <event> <branch> [<display title>]
   local out
-  out="$(gh api "repos/$repo/actions/workflows/verify.yml/runs?$1&status=success&per_page=100")" || return 1
-  jq -r '[.workflow_runs[]? | select(.conclusion == "success")] | sort_by(.run_number) | last
+  out="$(gh api "repos/$repo/actions/workflows/verify.yml/runs?branch=$2&event=$1&status=success&per_page=100")" || return 1
+  jq -r --arg e "$1" --arg b "$2" --arg t "${3:-}" '[.workflow_runs[]? | select(.conclusion == "success" and .event == $e
+      and .head_branch == $b and ($t == "" or .display_title == $t))] | sort_by(.run_number) | last
     | if . == null then empty else "\(.id) \(.head_sha)" end' <<<"$out"
 }
 since_last_green_develop() {
   local g green
-  if ! g="$(last_green 'branch=develop&event=push')"; then everything "could not read the last green develop run"; return; fi
+  if ! g="$(last_green push develop)"; then everything "could not read the last green develop run"; return; fi
   green="${g#* }"
   if usable "$green" "$sha"; then diff_from "$green" "$sha"
   else everything "no usable last green develop run («${green}»)"; fi
@@ -117,24 +122,26 @@ case "$event" in
       refs/heads/main) everything "push to main (the release)"; reuse_develop ;;
       *) everything "push to ${ref}" ;;
     esac ;;
-  schedule)
-    tested="$(git rev-parse HEAD)"
-    prev=""
-    if g="$(last_green 'event=schedule')" && [ -n "$g" ]; then
-      if names="$(gh api "repos/$repo/actions/runs/${g%% *}/artifacts?per_page=100" --jq '.artifacts[]?.name')"; then
-        prev="$(grep -xE 'nightly-develop-[0-9a-f]{40}' <<<"$names" | head -1 | sed 's/^nightly-develop-//')" || true
-      fi
-    fi
-    if [ -n "$prev" ] && [ "$prev" = "$tested" ]; then
-      echo "ci-areas: develop ${tested} already passed the nightly (run ${g%% *}): nothing to run" >&2
-      skip=true
-      bash "$here/ci-changes.sh" </dev/null
-      echo "base=$tested"
-    else
-      everything "nightly of develop ${tested} (last green nightly: ${prev:-none})"
-    fi ;;
   workflow_dispatch)
-    if [ "$completo" = true ]; then everything "manual run, completo=true"
+    if [ "$nightly" = true ]; then
+      tested="$sha" prev="" g=""
+      if [ "$ref" != refs/heads/develop ]; then everything "a nightly off develop (${ref}) never skips"
+      else
+        if g="$(last_green workflow_dispatch develop 'verify (nightly, develop)')" && [ -n "$g" ]; then
+          if names="$(gh api "repos/$repo/actions/runs/${g%% *}/artifacts?per_page=100" --jq '.artifacts[]?.name')"; then
+            prev="$(grep -xE 'nightly-develop-[0-9a-f]{40}' <<<"$names" | head -1 | sed 's/^nightly-develop-//')" || true
+          fi
+        fi
+        if [ -n "$prev" ] && [ "$prev" = "$tested" ]; then
+          echo "ci-areas: develop ${tested} already passed the nightly (run ${g%% *}): nothing to run" >&2
+          skip=true
+          bash "$here/ci-changes.sh" </dev/null
+          echo "base=$tested"
+        else
+          everything "nightly of develop ${tested} (last green nightly: ${prev:-none})"
+        fi
+      fi
+    elif [ "$completo" = true ]; then everything "manual run, completo=true"
     else
       case "$ref" in
         refs/heads/develop) since_last_green_develop ;;

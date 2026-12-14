@@ -19,6 +19,7 @@ cat > "$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 [ ! -f "$FIX/fail" ] || { echo "gh: HTTP 502" >&2; exit 1; }
 args="$*"
+echo "$args" >> "$FIX/calls"
 case "$args" in
   *"/compare/"*) jq -r '.merge_base_commit.sha // ""' "$FIX/compare.json" ;;
   *"/actions/workflows/verify.yml/runs?"*) cat "$FIX/runs.json" ;;
@@ -109,15 +110,15 @@ git checkout -q feat; git reset -q --hard "$f2"; f5="$(commit .github/workflows/
 runs "$(run 7 1 100 develop)"
 ann 7 "$f2" "$c0" "$c0" "$t2"
 git checkout -q --detach "$m3"
-eq 'scripts/ci-changes.sh changed since the green run: every area' "$(areas "$m3" "$f3")" "$ALL | base=$t2 pr_since=$f2 "
+eq 'scripts/ci-changes.sh changed since the green run: every area, and pipeline (the PR runs e2e)' "$(areas "$m3" "$f3")" "$ALL pipeline | base=$t2 pr_since=$f2 "
 git checkout -q --detach "$m4"
 eq 'near miss: scripts/cix.sh is not a CI file: scripts and lint' "$(areas "$m4" "$f4")" "lint scripts | base=$t2 pr_since=$f2 "
 git checkout -q --detach "$m5"
-eq 'another workflow changed since the green run: every area' "$(areas "$m5" "$f5")" "$ALL | base=$t2 pr_since=$f2 "
+eq 'another workflow changed since the green run: every area, pipeline false (no e2e on the PR)' "$(areas "$m5" "$f5")" "$ALL | base=$t2 pr_since=$f2 "
 
 runs
 git checkout -q --detach "$m3"
-eq 'first run (whole PR) touching scripts/ci-changes.sh: every area' "$(areas "$m3" "$f3")" "$ALL | base=$c0 pr_since=all "
+eq 'first run (whole PR) touching scripts/ci-changes.sh: every area and pipeline' "$(areas "$m3" "$f3")" "$ALL pipeline | base=$c0 pr_since=all "
 git checkout -q --detach "$m4"
 eq 'first run (whole PR), near miss scripts/cix.sh: the PR areas plus scripts, not every area' "$(areas "$m4" "$f4")" "typecheck lint unit component build accessibility e2e scripts | base=$c0 pr_since=all "
 runs "$(run 7 1 100 develop)"
@@ -127,6 +128,11 @@ eq 'gh fails: the whole PR' "$(areas "$m2" "$f2")" "$WHOLE"
 rm "$FIX/fail"
 eq 'not a merge commit: every area' "$(areas "$f2" "$f2")" "$ALL | base=all pr_since=all "
 eq 'empty base ref: the whole PR' "$(areas "$m2" "$f2" '')" "$WHOLE"
+
+: > "$FIX/calls"
+bash "$script" "$m2" 100 "$f2" 'feat/a&b+c d' develop >/dev/null 2>&1 || true
+grep -qF 'runs?event=pull_request&branch=feat%2Fa%26b%2Bc%20d&status=completed' "$FIX/calls" &&
+  ok 'the head branch is URL-encoded in the runs query' || ko "branch not encoded: $(grep -F 'runs?' "$FIX/calls")"
 
 [ "$fails" = 0 ] || { echo "ci-pr-areas.test: $fails failed"; exit 1; }
 echo "ci-pr-areas.test: all passed"

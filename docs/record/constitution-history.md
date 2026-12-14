@@ -25,7 +25,9 @@ Ported from mentoory and bds-ps: the `changes` job classifies the changed files 
 (`scripts/ci-verdict.sh`) decides which jobs run. Pull requests run only the fast checks of the areas
 they touch; the push to `develop` adds integration and accessibility; end-to-end runs nightly on
 `develop` (skipped when `develop` is unchanged since the last green nightly) and on every push to
-`main`, where it gates `deploy-prod`. New VII.9 (the policy) and VII.10 (a release needs a green
+`main`, where it gates `deploy-prod`; a pull request that changes the CI definition also runs
+end-to-end. The scheduled run only dispatches the nightly as a manual run of `develop`, so the nightly
+runs `develop`'s workflow and scripts, never `main`'s. New VII.9 (the policy) and VII.10 (a release needs a green
 nightly or manual end-to-end run on a commit containing it; a red nightly files Jira bugs and is fixed
 first). VII.3 and VII.4 now say a job the policy does not call for is not "a check that did not run"
 nor a skipped required check; a job it calls for that is skipped still is. The verdict no longer asserts "exactly 11 succeeded": it asserts

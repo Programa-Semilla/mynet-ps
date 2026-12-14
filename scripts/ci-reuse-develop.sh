@@ -21,10 +21,8 @@
 #      green. Newer: created after it, or a re-run (run_attempt > 1 or missing) whose updated_at (missing: late) is at or
 #      after the chosen run's created_at (GitHub re-runs a run only up to 30 days after its first run). Queued or running
 #      runs do not count.
-#   5. No NIGHTLY that tested that tree is newer than the chosen run and ended not green. A scheduled run has head_branch
-#      main and main's sha (GitHub runs `schedule` from the default branch); the develop commit it tested is only in its
-#      artifact `nightly-develop-<sha>` (exact name). Every completed non-green scheduled run created (or re-run) at or
-#      after the chosen run's creation is read; a missing artifact, an unfetchable commit or an API error is a doubt.
+#   5. (The nightly is a workflow_dispatch of develop whose head_sha is the commit it tested, so rule 4 covers a red
+#      nightly of the same tree; the scheduled run itself only dispatches it and is not read.)
 #   6. The `verify-push` check runs (exact name, GitHub Actions app, every attempt: filter=all, every page) of the
 #      chosen commit that belong to develop push runs (run id from details_url) include one of the chosen run, and ALL
 #      of them are completed and succeeded: a red attempt re-run to green still voids the reuse (conservative).
@@ -99,27 +97,6 @@ read -r c_created c_id c_head <<<"$chosen"
 blocker="$(awk -v cc="$c_created" -v ci="$c_id" '$4 == "completed" && $5 != "success" && $1 != ci &&
   ($6 > cc || ($6 == cc && $1 + 0 > ci + 0) || (($7 == "none" || $7 + 0 > 1) && ($8 == "none" || $8 >= cc))) {print $1, $2, $5; exit}' "$work/same")"
 [ -z "$blocker" ] || no "a newer develop run with the same tree ended red: $blocker (chosen: run $c_id of $c_head)"
-
-# Rule 5: red nightlies of the same tree.
-gh api --paginate "repos/$repo/actions/workflows/verify.yml/runs?event=schedule&created=%3E%3D$since&per_page=100" \
-  > "$work/nightly-pages" 2>/dev/null || no "cannot list the nightly runs since $since"
-nightly="$(jq -rs --arg cc "$c_created" '[.[] | .total_count] as $t | [.[].workflow_runs[]?] as $all
-  | if ($t | length) == 0 or any($t[]; type != "number") or ($t | unique | length) != 1
-      or ($all | map(.id) | unique | length) < $t[0] then "incomplete"
-    else $all | unique_by(.id)[] | select(.event == "schedule" and .status == "completed" and .conclusion != "success"
-        and (.created_at >= $cc or (((.run_attempt // 2) > 1) and ((.updated_at // "9999") >= $cc)))) | .id
-    end' "$work/nightly-pages" 2>/dev/null)" || no "cannot read the nightly runs"
-[ "$(head -n 1 <<<"$nightly")" != incomplete ] || no "the nightly runs since $since do not add up to their total_count"
-for nid in $nightly; do
-  [[ "$nid" =~ ^[0-9]+$ ]] || no "unreadable nightly run id «$nid»"
-  tested="$(gh api --paginate "repos/$repo/actions/runs/$nid/artifacts?per_page=100" 2>/dev/null |
-    jq -rs '[.[].artifacts[]?.name | select(test("^nightly-develop-[0-9a-f]{40}$"))] | unique | .[]' 2>/dev/null)" ||
-    no "cannot read the artifacts of nightly run $nid"
-  [ "$(grep -c . <<<"$tested")" = 1 ] || no "nightly run $nid (red) has no single nightly-develop-<sha> artifact: its tree is unknown"
-  tested="${tested#nightly-develop-}"
-  present "$tested" || no "nightly run $nid tested $tested, which cannot be fetched: its tree is unknown"
-  [ "$(tree_of "$tested")" != "$tree" ] || no "nightly run $nid tested the same tree ($tested) and was not green"
-done
 
 push_ids="$(awk '$3 == "push" {print $1}' "$work/runs" | paste -sd, -)"
 gh api --paginate "repos/$repo/commits/$c_head/check-runs?filter=all&per_page=100" > "$work/checks" 2>/dev/null ||
