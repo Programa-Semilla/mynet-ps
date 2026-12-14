@@ -84,7 +84,12 @@ export default defineConfig({
   forbidOnly: Boolean(process.env['CI']),
   retries: process.env['CI'] ? 1 : 0,
 
-  reporter: process.env['CI'] ? [['list'], ['html', { open: 'never' }]] : [['list']],
+  // CI also writes a machine-readable report (constitution 8.0.0): a red nightly files one Jira
+  // bug per failing test from it (scripts/ci-nightly-jira.sh). Outside playwright-report/, which
+  // the html reporter clears.
+  reporter: process.env['CI']
+    ? [['list'], ['html', { open: 'never' }], ['json', { outputFile: 'e2e-results/results.json' }]]
+    : [['list']],
 
   timeout: 60_000,
   expect: { timeout: 10_000 },
