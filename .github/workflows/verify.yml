@@ -5,17 +5,43 @@ name: verify
 # claimed from this output rather than from inspection.
 #
 # ─────────────────────────────────────────────────────────────────────────────────────────
-# **ELEVEN REQUIRED CHECKS.** Each has its own job below so that each reports its own result, and
-# the aggregate `verify` job at the bottom refuses to report success unless every one of them
-# literally succeeded (FR-064):
+# **ELEVEN REQUIRED CHECKS, RUN BY AREA AND BY EVENT (constitution 8.0.0, VII.1).** Each has
+# its own job below so that each reports its own result:
 #
 #    1 typecheck        5 contract          9 test-e2e
 #    2 lint             6 migrations       10 build
 #    3 test-unit        7 test-integration 11 test-scripts
 #    4 test-component   8 test-accessibility
 #
-# `test-scripts` was added by constitution 7.1.0 (VII.1): the merge, review, Jira and QA
-# scripts carry their own tests in `scripts/tests/`, and until then nothing in CI ran them.
+# `test-scripts` was added by constitution 7.1.0 (VII.1). 8.0.0 changed WHEN they run, to cut
+# billed minutes without weakening what reaches production:
+#
+#   - The `changes` job classifies the changed files (scripts/ci-areas.sh over
+#     scripts/ci-changes.sh) and plans which jobs run (scripts/ci-verdict.sh --plan, the one
+#     table). Each job's `if:` reads its `run_<job>` output.
+#   - pull_request (draft or not): only the fast-lane jobs whose areas the PR touches; never
+#     integration, accessibility or e2e. A PR touching only specs/brainstorm/docs/record runs none.
+#   - pull_request pushes after the first: only what changed since that PR's last green `verify`.
+#   - push to develop: the areas changed since the last green develop run, integration and
+#     accessibility included; no e2e. The fast lane is skipped when the merged PR's head had the
+#     same tree and a green `verify` (reuse).
+#   - push to main (the release): everything, e2e included; deploy-prod needs it green. The fast
+#     lane, integration and accessibility are skipped when a green develop `verify-push` run had
+#     the same tree and no later run with it went red (reuse); e2e always runs.
+#   - pull_request that changes the CI definition (verify.yml, scripts/ci-*.sh): also e2e, so a
+#     broken e2e job is seen on the PR and not first on main.
+#   - the nightly (08:00 UTC = 02:00 Costa Rica): the `schedule` run does nothing but dispatch this
+#     workflow on develop (`nightly=true`, `e2e=true`), so the nightly runs develop's own workflow
+#     and scripts. Everything, e2e included, unless develop has not changed since the last green
+#     nightly. A red nightly files Jira bugs (scripts/ci-nightly-jira.sh). `schedule` runs from the
+#     DEFAULT branch (main), so it starts firing only once this file is released to main.
+#   - workflow_dispatch: `motivo` (shown in the run name), `completo` (everything), `e2e`,
+#     `nightly` (used by the scheduled dispatch).
+#
+# The aggregate `verify` (pull requests) and `verify-push` (every other event) jobs stay the single
+# verdict: scripts/ci-verdict.sh refuses success unless every job the table expects for these areas
+# and this event literally succeeded. A job skipped by that documented policy is not "a check that
+# did not run" (VII.3); a job skipped otherwise, cancelled or failed is red.
 #
 # ═════════════════════════════════════════════════════════════════════════════════════════
 # **006 (T076) — FIVE JOBS WERE DELETED, AND THIS IS NOT THE SHORTCUT FR-071 FORBIDS.**
@@ -57,14 +83,54 @@ on:
     branches: [develop, main]
   push:
     branches: [develop, main]
+  # The nightly (constitution 8.0.0): 08:00 UTC = 02:00 in Costa Rica. GitHub runs `schedule`
+  # only from the default branch (main) with github.sha = main's tip, so the scheduled run only
+  # dispatches this workflow on develop (job `nightly`); every check job skips on `schedule`.
+  # Scheduled runs may be delayed or dropped under load (docs/record/ci-external-facts.md).
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+    inputs:
+      motivo:
+        description: 'Why this run (shown in the run name)'
+        required: true
+        type: string
+      completo:
+        description: 'Run every check, not only the changed areas'
+        required: false
+        type: boolean
+        default: false
+      e2e:
+        description: 'Run the end-to-end suite'
+        required: false
+        type: boolean
+        default: false
+      nightly:
+        description: 'The nightly (set by the scheduled dispatch): skip if develop is unchanged since the last green nightly; file Jira bugs when red'
+        required: false
+        type: boolean
+        default: false
+
+# A manual run is named after its reason; every other event keeps GitHub's default name (an
+# empty run-name falls back to the commit message or PR title).
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && inputs.nightly && 'verify (nightly, develop)'
+  || github.event_name == 'workflow_dispatch' && format('verify (manual): {0}', inputs.motivo)
+  || github.event_name == 'schedule' && 'verify (nightly dispatch)' || '' }}
 
 # A superseded PULL REQUEST run tells a reviewer nothing — cancel it. A PUSH run is never
 # cancelled: it is the run that deploys, and `deploy.sh` raises the maintenance flag mid-script,
 # so cancelling one mid-deploy leaves the environment serving 503 while the next run reports
 # green. Two rapid merges therefore QUEUE (GitHub keeps the newest pending run per group and
 # lets the in-progress one finish) rather than the second killing the first.
+#
+# 8.0.0: the nightly and manual runs get groups of their own. A scheduled run has ref main, and a
+# new run in a group REPLACES the group's pending one, so sharing the push group would let a
+# nightly displace a queued release run (or a manual run on develop a queued deploying push).
 concurrency:
-  group: verify-${{ github.workflow }}-${{ github.ref }}
+  group: >-
+    verify-${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    && format('{0}-', github.event_name) || '' }}${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # `contents: read` is all this workflow uses. `pull-requests: write` and `deployments: write`
@@ -88,6 +154,161 @@ env:
   AUTH_ATTEMPT_HASH_KEY: preview-only-attempt-key-not-a-secret
 
 jobs:
+  # ── The scheduled run: dispatch the nightly on develop, nothing else (constitution 8.0.0) ──
+  #
+  # A scheduled run starts from main's workflow and commit; running checks there would mix main's
+  # workflow with develop's code. `workflow_dispatch` created with GITHUB_TOKEN does start a run
+  # (an exception to the no-recursive-runs rule; docs/record/ci-external-facts.md), and needs
+  # `actions: write`.
+  nightly:
+    name: nightly
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule'
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: dispatch the nightly on develop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh workflow run verify.yml --repo "$GITHUB_REPOSITORY" --ref develop
+          -f motivo=nightly -f e2e=true -f nightly=true
+
+  # ── Areas and plan (constitution 8.0.0) ────────────────────────────────────────────────
+  #
+  # Decides what this run must check: scripts/ci-areas.sh (what changed for this event, through
+  # scripts/ci-changes.sh) and scripts/ci-verdict.sh --plan (which jobs run for those areas on
+  # this event). Every other job needs it and reads `run_<job>`; the verdict jobs recompute the
+  # same table from `areas` and compare. Reuse (output `reused`): a PR run narrows to what changed
+  # since its own last green `verify` (scripts/ci-pr-areas.sh); a push to develop skips the fast
+  # lane when the merged PR's head had this tree and a green `verify` (scripts/ci-reuse-pr.sh); a
+  # push to main skips the fast lane, integration and accessibility when a green develop
+  # `verify-push` run had this tree (scripts/ci-reuse-develop.sh). e2e never reuses.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    # Never on `schedule` (job `nightly` above dispatches the real run): every check job needs this one.
+    if: github.event_name != 'schedule'
+    timeout-minutes: 5
+    # `actions: read` lists runs, jobs and the last green nightly's artifacts; `checks: read` reads
+    # check runs and the `ci-pr-tested` annotation of a PR's last green run; `pull-requests: read`
+    # finds the PR a develop push merged (commits/<sha>/pulls).
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    outputs:
+      typecheck: ${{ steps.areas.outputs.typecheck }}
+      lint: ${{ steps.areas.outputs.lint }}
+      unit: ${{ steps.areas.outputs.unit }}
+      component: ${{ steps.areas.outputs.component }}
+      contract: ${{ steps.areas.outputs.contract }}
+      migrations: ${{ steps.areas.outputs.migrations }}
+      build: ${{ steps.areas.outputs.build }}
+      integration: ${{ steps.areas.outputs.integration }}
+      accessibility: ${{ steps.areas.outputs.accessibility }}
+      e2e: ${{ steps.areas.outputs.e2e }}
+      scripts: ${{ steps.areas.outputs.scripts }}
+      pipeline: ${{ steps.areas.outputs.pipeline }}
+      base: ${{ steps.areas.outputs.base }}
+      skip: ${{ steps.areas.outputs.skip }}
+      # The commit every job checks out: the nightly pins its own github.sha, empty (the event's own
+      # commit) otherwise.
+      tested: ${{ steps.areas.outputs.tested }}
+      # false | pr | develop: what this run reuses (scripts/ci-verdict.sh REUSED decides the skips).
+      reused: ${{ steps.areas.outputs.reused }}
+      reuse_from: ${{ steps.areas.outputs.reuse_from }}
+      run_typecheck: ${{ steps.plan.outputs.run_typecheck }}
+      run_lint: ${{ steps.plan.outputs.run_lint }}
+      run_test_unit: ${{ steps.plan.outputs.run_test_unit }}
+      run_test_component: ${{ steps.plan.outputs.run_test_component }}
+      run_contract: ${{ steps.plan.outputs.run_contract }}
+      run_migrations: ${{ steps.plan.outputs.run_migrations }}
+      run_build: ${{ steps.plan.outputs.run_build }}
+      run_test_integration: ${{ steps.plan.outputs.run_test_integration }}
+      run_test_accessibility: ${{ steps.plan.outputs.run_test_accessibility }}
+      run_test_e2e: ${{ steps.plan.outputs.run_test_e2e }}
+      run_test_scripts: ${{ steps.plan.outputs.run_test_scripts }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # pull_request: the merge commit and its base parent (HEAD^1..HEAD is the PR's diff; the
+          # last green run's commits are fetched by sha). push (develop: the history back to the
+          # last green run and the merged PR's head; main: the develop commits whose trees are
+          # compared) and manual runs: full history. Strings: a bare 0 is falsy in an expression.
+          fetch-depth: >-
+            ${{ github.event_name == 'pull_request' && '2'
+            || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && '0'
+            || '1' }}
+      - name: classify the changed files
+        id: areas
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          COMPLETO: ${{ github.event_name == 'workflow_dispatch' && inputs.completo || 'false' }}
+          NIGHTLY: ${{ github.event_name == 'workflow_dispatch' && inputs.nightly || 'false' }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          CI_PR_MARKER_FILE: ${{ runner.temp }}/ci-pr-tested
+        run: |
+          set -euo pipefail
+          bash scripts/ci-areas.sh | tee -a "$GITHUB_OUTPUT"
+          # The tree this PR run tests, as an annotation of this job: the next run of the PR reads it
+          # from its last green run (scripts/ci-pr-areas.sh).
+          if [ -s "$CI_PR_MARKER_FILE" ]; then echo "::notice title=ci-pr-tested::$(cat "$CI_PR_MARKER_FILE")"; fi
+      - name: plan the jobs
+        id: plan
+        env:
+          typecheck: ${{ steps.areas.outputs.typecheck }}
+          lint: ${{ steps.areas.outputs.lint }}
+          unit: ${{ steps.areas.outputs.unit }}
+          component: ${{ steps.areas.outputs.component }}
+          contract: ${{ steps.areas.outputs.contract }}
+          migrations: ${{ steps.areas.outputs.migrations }}
+          build: ${{ steps.areas.outputs.build }}
+          integration: ${{ steps.areas.outputs.integration }}
+          accessibility: ${{ steps.areas.outputs.accessibility }}
+          e2e: ${{ steps.areas.outputs.e2e }}
+          scripts: ${{ steps.areas.outputs.scripts }}
+          pipeline: ${{ steps.areas.outputs.pipeline }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          E2E_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e || 'false' }}
+          NIGHTLY: ${{ github.event_name == 'workflow_dispatch' && inputs.nightly || 'false' }}
+          SKIP: ${{ steps.areas.outputs.skip }}
+          REUSED: ${{ steps.areas.outputs.reused }}
+          REUSE_FROM: ${{ steps.areas.outputs.reuse_from }}
+          TESTED: ${{ steps.areas.outputs.tested }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci-verdict.sh --plan | tee -a "$GITHUB_OUTPUT"
+          if [ "$SKIP" = true ]; then
+            echo "::notice title=Nightly::develop ${TESTED} already passed the last green nightly: nothing to run."
+          fi
+          if [ -n "$TESTED" ]; then echo "Tested commit (develop): \`${TESTED}\`" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$REUSED" != false ]; then
+            echo "::notice title=Reuse::same tree as ${REUSE_FROM}: the checks it passed are skipped (reused=${REUSED})."
+          fi
+      # The develop commit this nightly tests, as an artifact name: the next nightly reads it from
+      # the last GREEN nightly run to skip when develop has not moved (scripts/ci-areas.sh).
+      - name: record the nightly's develop commit
+        if: github.event_name == 'workflow_dispatch' && inputs.nightly
+        run: echo "${{ steps.areas.outputs.tested }}" > nightly-develop.txt
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.nightly
+        with:
+          name: nightly-develop-${{ steps.areas.outputs.tested }}
+          path: nightly-develop.txt
+          retention-days: 30
+          # A re-run attempt is the same run: without overwrite the second upload of the name fails.
+          overwrite: true
+
   # ═════════════════════════════════════════════════════════════════════════════════════════
   # T008 (013) — **`apps/admin` is covered by the five gates below WITHOUT a job of its own,
   # and that is the deliberate arrangement rather than an omission.**
@@ -116,9 +337,13 @@ jobs:
   # ── Gate 1: type checking (FR-001) ──────────────────────────────────────────────────────
   typecheck:
     name: typecheck
+    needs: changes
+    if: needs.changes.outputs.run_typecheck == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.changes.outputs.tested }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -132,9 +357,13 @@ jobs:
   # ── Gate 2: lint (FR-004, and SC-009's colour-literal count) ────────────────────────────
   lint:
     name: lint
+    needs: changes
+    if: needs.changes.outputs.run_lint == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.changes.outputs.tested }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -173,6 +402,8 @@ jobs:
   # ── Gate 3: unit tests (FR-005) ─────────────────────────────────────────────────────────
   test-unit:
     name: test-unit
+    needs: changes
+    if: needs.changes.outputs.run_test_unit == 'true'
     runs-on: ubuntu-latest
     steps:
       # `fetch-depth: 0` because two guards in this gate read PINNED HISTORY.
@@ -188,6 +419,7 @@ jobs:
       # here needs history.
       - uses: actions/checkout@v5
         with:
+          ref: ${{ needs.changes.outputs.tested }}
           fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
@@ -200,9 +432,13 @@ jobs:
   # ── Gate 4: component tests (FR-005) ────────────────────────────────────────────────────
   test-component:
     name: test-component
+    needs: changes
+    if: needs.changes.outputs.run_test_component == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.changes.outputs.tested }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -219,6 +455,8 @@ jobs:
   # the server does not produce.
   contract:
     name: contract
+    needs: changes
+    if: needs.changes.outputs.run_contract == 'true'
     runs-on: ubuntu-latest
     # `contract:check` builds the Fastify app to read its route schemas, and `buildApp` calls
     # `loadConfig()`, which requires DATABASE_URL. No query is ever issued — `getDb()` is lazy —
@@ -228,6 +466,8 @@ jobs:
       DATABASE_URL: postgresql://unused:unused@localhost:5432/unused
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.changes.outputs.tested }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -243,6 +483,8 @@ jobs:
   # is prohibited everywhere (research.md D6); this is the only path a schema change travels.
   migrations:
     name: migrations
+    needs: changes
+    if: needs.changes.outputs.run_migrations == 'true'
     runs-on: ubuntu-latest
     # ─────────────────────────────────────────────────────────────────────────────────────
     # **A PostgreSQL service container, not a Neon branch.**
@@ -298,6 +540,8 @@ jobs:
       AUTH_ATTEMPT_HASH_KEY: ci-only-not-a-secret-ephemeral-database
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.changes.outputs.tested }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -317,9 +561,14 @@ jobs:
   # *query* cannot reach another attendee's rows.
   test-integration:
     name: test-integration
+    # Runs only when `changes` succeeded and `migrations` passed (8.0.0: migrations is planned
+    # whenever this job is). `!cancelled()` so a planned run is not skipped by default rules.
+    if: >-
+      ${{ !cancelled() && needs.changes.result == 'success' && needs.migrations.result == 'success'
+      && needs.changes.outputs.run_test_integration == 'true' }}
     # Still ordered after `migrations` so a broken migration fails once, loudly, rather than as
     # a confusing cascade here. The harness applies them itself against its own container.
-    needs: migrations
+    needs: [changes, migrations]
     runs-on: ubuntu-latest
     # ─────────────────────────────────────────────────────────────────────────────────────
     # **A PostgreSQL service container, not a Neon branch.**
@@ -375,6 +624,8 @@ jobs:
       AUTH_ATTEMPT_HASH_KEY: ci-only-not-a-secret-ephemeral-database
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.changes.outputs.tested }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -390,9 +641,13 @@ jobs:
   # it actually asserts on are the ones an attendee receives.
   build:
     name: build
+    needs: changes
+    if: needs.changes.outputs.run_build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.changes.outputs.tested }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -472,7 +727,12 @@ jobs:
   # Both drive a real browser against a production build and a real API over a real database.
   test-accessibility:
     name: test-accessibility
-    needs: migrations
+    # Runs only when `changes` succeeded and `migrations` passed (8.0.0: migrations is planned
+    # whenever this job is). `!cancelled()` so a planned run is not skipped by default rules.
+    if: >-
+      ${{ !cancelled() && needs.changes.result == 'success' && needs.migrations.result == 'success'
+      && needs.changes.outputs.run_test_accessibility == 'true' }}
+    needs: [changes, migrations]
     runs-on: ubuntu-latest
     # ─────────────────────────────────────────────────────────────────────────────────────
     # **A PostgreSQL service container, not a Neon branch.**
@@ -555,6 +815,8 @@ jobs:
       AUTH_ATTEMPT_HASH_KEY: ci-only-not-a-secret-ephemeral-database
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.changes.outputs.tested }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -581,10 +843,25 @@ jobs:
           name: accessibility-report
           path: playwright-report
           retention-days: 7
+      # The JSON report (playwright.config.ts), on every finished run: the nightly's verdict
+      # reads it to file a Jira bug per failing test (scripts/ci-nightly-jira.sh).
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: accessibility-results
+          path: e2e-results/results.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
 
   test-e2e:
     name: test-e2e
-    needs: migrations
+    # Runs only when `changes` succeeded and `migrations` passed (8.0.0: migrations is planned
+    # whenever this job is). `!cancelled()` so a planned run is not skipped by default rules.
+    if: >-
+      ${{ !cancelled() && needs.changes.result == 'success' && needs.migrations.result == 'success'
+      && needs.changes.outputs.run_test_e2e == 'true' }}
+    needs: [changes, migrations]
     runs-on: ubuntu-latest
     # ─────────────────────────────────────────────────────────────────────────────────────
     # **A PostgreSQL service container, not a Neon branch.**
@@ -667,6 +944,8 @@ jobs:
       AUTH_ATTEMPT_HASH_KEY: ci-only-not-a-secret-ephemeral-database
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.changes.outputs.tested }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
@@ -740,6 +1019,16 @@ jobs:
           name: e2e-report
           path: playwright-report
           retention-days: 7
+      # The JSON report (playwright.config.ts), on every finished run: the nightly's verdict
+      # reads it to file a Jira bug per failing test (scripts/ci-nightly-jira.sh).
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-results
+          path: e2e-results/results.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
 
   # ── The aggregate gate (FR-064, FR-071) ─────────────────────────────────────────────────
   #
@@ -758,35 +1047,21 @@ jobs:
   # install and no network, and `run-all.sh` picks up a new test file without editing this job.
   test-scripts:
     name: test-scripts
+    needs: changes
+    if: needs.changes.outputs.run_test_scripts == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.changes.outputs.tested }}
       - run: bash scripts/tests/run-all.sh
 
   verify:
     name: verify
     runs-on: ubuntu-latest
-    # ═════════════════════════════════════════════════════════════════════════════════════════
-    # **T078 (006) — RECOMPOSED AROUND THE JOBS THAT REMAIN, WITH NOTHING WEAKENED.**
-    #
-    # The eleventh check was `deploy-preview`. It is gone with its vendor, and 001's FR-066 and
-    # SC-011 are withdrawn with it by constitution v3.0.0 — explicitly, as a retraction rather
-    # than as a quiet omission. **The other ten are unchanged**, and that is the property
-    # FR-490 asks this change to hold: five jobs were removed because they built environments,
-    # not because they were inconvenient.
-    #
-    # It also now runs on `push`. The eleven checks used to include a preview that exists only
-    # for a pull request, so asserting all eleven on a push left `deploy-preview` skipped,
-    # `skipped != success`, and every merge into a protected branch permanently red — a signal
-    # that is always red teaches reviewers to ignore it, which is exactly as useless as one that
-    # is always green. With the preview gone, all ten can genuinely run on both, so
-    # **`verify-push` is therefore no longer a reduced set**: it asserts the same ten, so a
-    # merge is held to exactly the standard the pull request was.
-    # ═════════════════════════════════════════════════════════════════════════════════════════
-    # No `action != 'closed'` clause: the workflow no longer triggers on `closed` at all (see the
-    # trigger block), and a guard against an event that cannot occur is a false record.
     if: always() && github.event_name == 'pull_request'
     needs:
+      - changes
       - typecheck
       - lint
       - test-unit
@@ -799,51 +1074,40 @@ jobs:
       - build
       - test-scripts
     steps:
+      - uses: actions/checkout@v5
+      # scripts/ci-verdict.sh (constitution 8.0.0): every job the table expects for these areas
+      # and this event must have literally succeeded (FR-064). A skip the table does not justify,
+      # a cancellation or a failure is red; `changes` itself must succeed. It replaces the
+      # "count must be 11" assertion: the coherence test (scripts/tests/ci-verdict.test.sh) fails
+      # if this `needs` list or any job's `if:` drifts from the table.
       - name: assert every required check succeeded
         env:
-          RESULTS: ${{ toJSON(needs) }}
-        run: |
-          echo "$RESULTS"
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          typecheck: ${{ needs.changes.outputs.typecheck || 'true' }}
+          lint: ${{ needs.changes.outputs.lint || 'true' }}
+          unit: ${{ needs.changes.outputs.unit || 'true' }}
+          component: ${{ needs.changes.outputs.component || 'true' }}
+          contract: ${{ needs.changes.outputs.contract || 'true' }}
+          migrations: ${{ needs.changes.outputs.migrations || 'true' }}
+          build: ${{ needs.changes.outputs.build || 'true' }}
+          integration: ${{ needs.changes.outputs.integration || 'true' }}
+          accessibility: ${{ needs.changes.outputs.accessibility || 'true' }}
+          e2e: ${{ needs.changes.outputs.e2e || 'true' }}
+          scripts: ${{ needs.changes.outputs.scripts || 'true' }}
+          pipeline: ${{ needs.changes.outputs.pipeline || 'false' }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: bash scripts/ci-verdict.sh
 
-          count=$(echo "$RESULTS" | jq -r 'length')
-          if [ "$count" -ne 11 ]; then
-            echo "::error::Expected 11 required checks, found $count."
-            echo "A check removed from \`needs\` is a check that no longer gates (FR-490)."
-            echo "This count went 11 -> 10 in 006, when \`deploy-preview\` was deleted along with its"
-            echo "vendor (constitution v3.0.0), and 10 -> 11 in 7.1.0, when \`test-scripts\` was added."
-            echo "It must not move again without an amendment."
-            exit 1
-          fi
-
-          failed=$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result != "success") | "\(.key)=\(.value.result)"')
-          if [ -n "$failed" ]; then
-            echo "::error::Required checks did not succeed:"
-            echo "$failed" | while read -r line; do echo "::error::  $line"; done
-            echo "A skipped, cancelled, or errored check MUST NOT report success (FR-064, FR-071)."
-            exit 1
-          fi
-
-          echo "All 11 required checks succeeded."
-
-  # ── The post-merge aggregate (T078) ─────────────────────────────────────────────────────
-  #
-  # ═══════════════════════════════════════════════════════════════════════════════════════
-  # **THIS USED TO ASSERT SIX CHECKS. IT NOW ASSERTS THE SAME ELEVEN `verify` DOES.**
-  #
-  # The six were the ones that could run after a squash merge, because the other five depended
-  # on ephemeral per-pull-request resources that were already destroyed. Those resources are
-  # gone (T076), and every remaining check runs on its own service container — so there is no
-  # longer any reason for a merge to be held to a lower standard than the pull request was.
-  #
-  # It is a genuine strengthening rather than a rename: `migrations`, `test-integration`,
-  # `test-accessibility` and `test-e2e` now gate `develop` and `main` as well, and they are the
-  # four that would catch a bad merge resolution against a real database.
-  # ═══════════════════════════════════════════════════════════════════════════════════════
+  # The verdict of every other event: push (deploy-uat and deploy-prod need it), the nightly and
+  # manual runs. Same script and table as `verify`; its name is kept for the deploy jobs. Not on
+  # `schedule`: that run only dispatches the nightly.
   verify-push:
     name: verify-push
     runs-on: ubuntu-latest
-    if: always() && github.event_name == 'push'
+    if: always() && github.event_name != 'pull_request' && github.event_name != 'schedule'
     needs:
+      - changes
       - typecheck
       - lint
       - test-unit
@@ -856,55 +1120,65 @@ jobs:
       - build
       - test-scripts
     steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.changes.outputs.tested }}
+      # Unset areas (a failed `changes`) default to true: everything expected, so the verdict is red.
       - name: assert every post-merge check succeeded
         env:
-          RESULTS: ${{ toJSON(needs) }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          typecheck: ${{ needs.changes.outputs.typecheck || 'true' }}
+          lint: ${{ needs.changes.outputs.lint || 'true' }}
+          unit: ${{ needs.changes.outputs.unit || 'true' }}
+          component: ${{ needs.changes.outputs.component || 'true' }}
+          contract: ${{ needs.changes.outputs.contract || 'true' }}
+          migrations: ${{ needs.changes.outputs.migrations || 'true' }}
+          build: ${{ needs.changes.outputs.build || 'true' }}
+          integration: ${{ needs.changes.outputs.integration || 'true' }}
+          accessibility: ${{ needs.changes.outputs.accessibility || 'true' }}
+          e2e: ${{ needs.changes.outputs.e2e || 'true' }}
+          scripts: ${{ needs.changes.outputs.scripts || 'true' }}
+          pipeline: ${{ needs.changes.outputs.pipeline || 'false' }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          E2E_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e || 'false' }}
+          NIGHTLY: ${{ github.event_name == 'workflow_dispatch' && inputs.nightly || 'false' }}
+          SKIP: ${{ needs.changes.outputs.skip || 'false' }}
+          # A failed `changes` leaves it empty: no reuse, everything expected.
+          REUSED: ${{ needs.changes.outputs.reused || 'false' }}
+          REUSE_FROM: ${{ needs.changes.outputs.reuse_from }}
+        run: bash scripts/ci-verdict.sh
+      # A red nightly becomes Jira bugs, one per failing end-to-end or accessibility test, without
+      # duplicating an open one (scripts/ci-nightly-jira.sh). Without the Jira variables it warns
+      # and the run stays red.
+      - name: fetch the nightly's test reports
+        if: failure() && github.event_name == 'workflow_dispatch' && inputs.nightly
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '*-results'
+          path: nightly-results
+      - name: file the red nightly in Jira
+        if: failure() && github.event_name == 'workflow_dispatch' && inputs.nightly
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TESTED: ${{ needs.changes.outputs.tested }}
+          JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ vars.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
         run: |
-          echo "$RESULTS"
+          set -euo pipefail
+          red="$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key' <<<"$NEEDS_JSON")"
+          bash scripts/ci-nightly-jira.sh nightly-results "$RUN_URL" "${TESTED:-$GITHUB_SHA}" "$red"
 
-          count=$(echo "$RESULTS" | jq -r 'length')
-          if [ "$count" -ne 11 ]; then
-            echo "::error::Expected 11 post-merge checks, found $count."
-            echo "This went 6 -> 10 in 006, when the ephemeral preview resources were deleted and"
-            echo "every gate became runnable on a push, and 10 -> 11 in 7.1.0 (\`test-scripts\`)."
-            echo "It must not go back down."
-            exit 1
-          fi
-
-          failed=$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result != "success") | "\(.key)=\(.value.result)"')
-          if [ -n "$failed" ]; then
-            echo "::error::Post-merge checks did not succeed:"
-            echo "$failed" | while read -r line; do echo "::error::  $line"; done
-            exit 1
-          fi
-
-          echo "All 11 post-merge checks succeeded."
-
-  # ── The deployment gate (T077, FR-484) ──────────────────────────────────────────────────
-  #
-  # ═══════════════════════════════════════════════════════════════════════════════════════
-  # **A CHANGE REACHES UAT ON MERGE TO `develop`, AND PRODUCTION ON MERGE TO `main`.**
-  #
-  # That matches the existing branch flow, in which promoting `develop` to `main` is already a
-  # reviewed pull request — so production is gated by a human review of a change that has been
-  # running on UAT, rather than by a second approval mechanism nobody would maintain.
-  #
-  # **Both jobs depend on `verify-push`**, which is the aggregate that runs on a push and which
-  # now asserts the same eleven checks `verify` does. So nothing deploys from a red pipeline, and
-  # nothing deploys from a *skipped* one either — that aggregate refuses to accept a skipped
-  # dependency as success (FR-064), which is what stops "the tests were skipped" from becoming
-  # "the deploy went ahead".
-  #
-  # **They are deliberately inert until the environments exist**, and they say so rather than
-  # failing: no domain has been registered and no Azure subscription has been named — both are
-  # owner decisions the specification records as open (tasks T004, T006). A job that failed on
-  # every merge for a reason nobody can act on is the always-red signal `verify` was fixed to
-  # stop being.
-  # ═══════════════════════════════════════════════════════════════════════════════════════
   deploy-uat:
     name: deploy-uat
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    # `!cancelled()` and an explicit result: with the implicit success(), a job is skipped when ANY
+    # transitive ancestor was skipped (actions/runner#491), and a policy skip (e.g. test-e2e on a
+    # develop push) is normal now. verify-push's own success is the gate.
+    if: ${{ !cancelled() && needs.verify-push.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
     needs: [verify-push]
     environment: uat
     # ═════════════════════════════════════════════════════════════════════════════════════════
@@ -1104,7 +1378,10 @@ jobs:
   deploy-prod:
     name: deploy-prod
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # `!cancelled()` and an explicit result: with the implicit success(), a job is skipped when ANY
+    # transitive ancestor was skipped (actions/runner#491), and a policy skip (e.g. test-e2e on a
+    # develop push) is normal now. verify-push's own success is the gate.
+    if: ${{ !cancelled() && needs.verify-push.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     needs: [verify-push]
     environment: prod
     # Its own group, cancellation off — see `deploy-uat` for why.

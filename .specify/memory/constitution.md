@@ -155,19 +155,24 @@ real API from leaking into every component.
 
 ### VII. Verified on Linux CI
 
-- **VII.1** Every change MUST pass an automated Linux pipeline, with no Apple infrastructure, covering
-  both products and the API: typecheck, lint, unit, component, API contract, migration verification,
-  integration tests against a real PostgreSQL, accessibility, end-to-end browser tests on Chromium,
-  WebKit and Firefox, the production build, the build-output audit, and the tests of the
-  repository's own scripts (`scripts/tests/`).
+- **VII.1** Every change MUST be verified by an automated Linux pipeline, with no Apple
+  infrastructure, covering both products and the API: typecheck, lint, unit, component, API contract,
+  migration verification, integration tests against a real PostgreSQL, accessibility, end-to-end
+  browser tests on Chromium, WebKit and Firefox, the production build, the build-output audit, and
+  the tests of the repository's own scripts (`scripts/tests/`). Which of these checks run on which
+  event, and for which changed files, is the policy of VII.9; changing that policy is an amendment.
 - **VII.2** Completion MUST be claimed from pipeline output, never from inspection. Failing or
   skipped checks MUST be reported explicitly.
 - **VII.3** **A check that did not run has not passed.** A test that skips because an artifact is
-  absent in its layer is a defect; a missing build artifact where one is expected is a failure.
+  absent in its layer is a defect; a missing build artifact where one is expected is a failure. A
+  job that the policy of VII.9 does not call for — for the files a change touches and the event — is
+  not "a check that did not run"; a job the policy calls for that is skipped, cancelled or failed
+  still is, and the aggregate verdict reports it red.
 - **VII.4** Merging with a required check failing, skipped, cancelled or never started is a
   governance breach unless the PR carries a **recorded waiver** naming the checks, why the merge
   could not wait, and who accepted the risk. An unwaived breach MUST be recorded as an open question
-  and closed before the next feature merges.
+  and closed before the next feature merges. A job that the policy of VII.9 does not call for is not a
+  skipped required check; the required check is the aggregate verdict (`verify`).
 - **VII.5** No check may be weakened, disabled or made non-blocking to get a change through. A check
   producing false positives MUST be **narrowed to the population its requirement is about**, and the
   narrowing recorded in the feature's deviations.
@@ -181,6 +186,29 @@ real API from leaking into every component.
 - **VII.8** A feature's by-hand validation (its `quickstart.md`) MUST be walked by a person before
   the feature is called validated. A feature that merges without the walk MUST record it as
   outstanding, and outstanding walks MUST be discharged before a production release.
+- **VII.9** **When each check runs.** `.github/workflows/verify.yml` classifies the changed files
+  (`scripts/ci-changes.sh`) and plans its jobs from one table (`scripts/ci-verdict.sh`):
+  a pull request (draft or not) runs only the fast checks whose areas it touches — typecheck, lint,
+  unit, component, contract, migrations, build, script tests — and never integration or
+  accessibility, nor end-to-end unless it changes the CI definition itself (the workflow or its
+  `scripts/ci-*` scripts); the push to `develop` runs the areas changed since the last green `develop` run,
+  integration and accessibility included, and no end-to-end; the push to `main` (a release) runs
+  everything, end-to-end included, and the production deploy depends on it; the nightly — a manual run of
+  `develop` that the scheduled run dispatches, so it uses `develop`'s own workflow — tests `develop`
+  in full, end-to-end included, unless `develop` has not changed since the last green nightly; a manual run may ask for everything or for end-to-end. The aggregate verdict (`verify` on
+  pull requests, `verify-push` otherwise) accepts a skipped job only where that table justifies it.
+  A path no rule of the classifier knows runs every check. **Reuse of an identical tree**: a later
+  push to a pull request runs only what changed since that pull request's last green `verify`; the
+  push to `develop` skips the fast checks when the merged pull request's head had the same tree and
+  a green `verify`; the push to `main` skips the fast checks, integration and accessibility when a
+  green `develop` `verify-push` run had the same tree and no later run of that tree (nightly
+  included) went red, but
+  always runs end-to-end. Any doubt in deciding a reuse runs the checks; a change to the CI workflow
+  or its scripts reclassifies a pull request in full.
+- **VII.10** **A release needs a green end-to-end run.** A release (`develop` → `main`) MUST NOT
+  merge unless the last nightly — or a manual run with end-to-end — is green on a commit that
+  contains everything being released. A red nightly files a Jira bug per failing test
+  (`scripts/ci-nightly-jira.sh`) and MUST be fixed before the next release.
 
 ### VIII. Attendee Data Is Personal Data
 
@@ -584,4 +612,4 @@ Complexity Tracking with the simpler alternative and why it was rejected, or the
   - `CLAUDE.md` — runtime guidance for AI-assisted sessions. It MUST stay consistent with this
     document and MUST NOT carry plans, session tasks, progress updates or invented requirements.
 
-**Version**: 7.1.0 | **Ratified**: 2026-08-04 | **Last Amended**: 2026-12-09
+**Version**: 8.0.0 | **Ratified**: 2026-08-04 | **Last Amended**: 2026-12-14
