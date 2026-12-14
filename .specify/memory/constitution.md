@@ -171,7 +171,8 @@ real API from leaking into every component.
 - **VII.4** Merging with a required check failing, skipped, cancelled or never started is a
   governance breach unless the PR carries a **recorded waiver** naming the checks, why the merge
   could not wait, and who accepted the risk. An unwaived breach MUST be recorded as an open question
-  and closed before the next feature merges.
+  and closed before the next feature merges. A job that the policy of VII.9 does not call for is not a
+  skipped required check; the required check is the aggregate verdict (`verify`).
 - **VII.5** No check may be weakened, disabled or made non-blocking to get a change through. A check
   producing false positives MUST be **narrowed to the population its requirement is about**, and the
   narrowing recorded in the feature's deviations.

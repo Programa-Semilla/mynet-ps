@@ -32,7 +32,7 @@ results() {
   for j in "$@"; do r[${j%%=*}]="${j#*=}"; done
   for j in "${!r[@]}"; do echo "$j=${r[$j]}"; done
 }
-# run <name> <expected exit> <job=result>… (areas and EVENT/REF/E2E/SKIP from the environment)
+# run <name> <expected exit> <job=result>… (areas and EVENT/REF/E2E_INPUT/SKIP from the environment)
 run() {
   local name="$1" want="$2"; shift 2
   local code=0
@@ -44,7 +44,7 @@ expected() { bash "$script" --expected | tr '\n' ' ' | sed 's/ $//'; }
 eq() { [ "$2" = "$3" ] && ok "$1" || ko "$1: expected «$3», got «$2»"; }
 
 # --- the event policy ---
-export REF=refs/heads/develop E2E='' SKIP=''
+export REF=refs/heads/develop E2E_INPUT='' SKIP=''
 all_areas
 EVENT=pull_request; export EVENT
 eq 'PR, every area: fast lane only (no integration, accessibility, e2e; no migrations needed beyond its area)' "$(expected)" \
@@ -57,9 +57,9 @@ REF=refs/heads/main EVENT=schedule; eq 'schedule: everything' "$(expected)" "${J
 SKIP=true; eq 'schedule with develop unchanged: only changes' "$(expected)" changes
 SKIP='' EVENT=workflow_dispatch REF=refs/heads/develop
 eq 'manual without e2e: no e2e' "$(expected | grep -c test-e2e || true)" 0
-E2E=true; eq 'manual with e2e=true: e2e' "$(expected | grep -c test-e2e)" 1
+E2E_INPUT=true; eq 'manual with e2e=true: e2e' "$(expected | grep -c test-e2e)" 1
 areas; eq 'manual e2e=true with no area: e2e and its migrations' "$(expected)" 'changes migrations test-e2e'
-E2E='' EVENT=push REF=refs/heads/develop
+E2E_INPUT='' EVENT=push REF=refs/heads/develop
 areas e2e accessibility typecheck lint
 eq 'push to develop, e2e/ only: accessibility pulls migrations in, e2e still not' "$(expected)" \
   'changes typecheck lint migrations test-accessibility'
@@ -109,7 +109,7 @@ code=0; NEEDS_JSON='not json' bash "$script" >/dev/null 2>&1 || code=$?; eq 'inv
 code=0; NEEDS_JSON='' bash "$script" >/dev/null 2>&1 || code=$?; eq 'empty NEEDS_JSON: exit 2' "$code" 2
 code=0; lint=yes NEEDS_JSON='{}' bash "$script" >/dev/null 2>&1 || code=$?; eq 'area not a boolean: exit 2' "$code" 2
 code=0; EVENT=release NEEDS_JSON='{}' bash "$script" >/dev/null 2>&1 || code=$?; eq 'unknown event: exit 2' "$code" 2
-code=0; E2E=yes bash "$script" --plan >/dev/null 2>&1 || code=$?; eq 'E2E not a boolean: exit 2' "$code" 2
+code=0; E2E_INPUT=yes bash "$script" --plan >/dev/null 2>&1 || code=$?; eq 'E2E_INPUT not a boolean: exit 2' "$code" 2
 
 # --- coherence with verify.yml ---
 # job_block <job>: the lines of that job, from «  <job>:» to the next top-level job.

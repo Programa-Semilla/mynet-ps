@@ -15,7 +15,7 @@
 #                 areas from scripts/ci-changes.sh (outputs of `changes`): true|false, required
 #   EVENT         github.event_name (pull_request | push | schedule | workflow_dispatch), required
 #   REF           github.ref (refs/heads/main decides the release push)
-#   E2E           workflow_dispatch input `e2e`: true|false|empty (empty = false)
+#   E2E_INPUT     workflow_dispatch input `e2e`: true|false|empty (empty = false)
 #   SKIP          true when the nightly found develop unchanged since its last green run: nothing but `changes` is
 #                 expected (empty = false)
 #   NEEDS_JSON    toJSON(needs) of the verdict job (not for --plan / --expected)
@@ -43,8 +43,8 @@ event="${EVENT:-}"
 case "$event" in pull_request | push | schedule | workflow_dispatch) ;;
   *) echo "ci-verdict: EVENT must be pull_request, push, schedule or workflow_dispatch, got «$event»" >&2; exit 2 ;; esac
 ref="${REF:-}"
-e2e_input="${E2E:-false}"
-case "$e2e_input" in true | false) ;; *) echo "ci-verdict: E2E must be true, false or empty, got «$e2e_input»" >&2; exit 2 ;; esac
+e2e_input="${E2E_INPUT:-false}"
+case "$e2e_input" in true | false) ;; *) echo "ci-verdict: E2E_INPUT must be true, false or empty, got «$e2e_input»" >&2; exit 2 ;; esac
 skip="${SKIP:-false}"
 case "$skip" in true | false) ;; *) echo "ci-verdict: SKIP must be true, false or empty, got «$skip»" >&2; exit 2 ;; esac
 

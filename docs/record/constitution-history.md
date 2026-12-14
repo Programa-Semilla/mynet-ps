@@ -27,8 +27,8 @@ they touch; the push to `develop` adds integration and accessibility; end-to-end
 `develop` (skipped when `develop` is unchanged since the last green nightly) and on every push to
 `main`, where it gates `deploy-prod`. New VII.9 (the policy) and VII.10 (a release needs a green
 nightly or manual end-to-end run on a commit containing it; a red nightly files Jira bugs and is fixed
-first). VII.3 now says a job the policy does not call for is not "a check that did not run"; a job it
-calls for that is skipped still is. The verdict no longer asserts "exactly 11 succeeded": it asserts
+first). VII.3 and VII.4 now say a job the policy does not call for is not "a check that did not run"
+nor a skipped required check; a job it calls for that is skipped still is. The verdict no longer asserts "exactly 11 succeeded": it asserts
 that every job the table expects succeeded, and a coherence test keeps the workflow and the table
 equal. Migration note: a merge into `develop` no longer proves end-to-end; a regression there surfaces
 in the next nightly instead of before the merge, which is the accepted cost. The nightly fires only

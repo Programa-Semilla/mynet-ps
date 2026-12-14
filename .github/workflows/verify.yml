@@ -202,7 +202,9 @@ jobs:
           SHA: ${{ github.event_name != 'schedule' && github.sha || '' }}
           COMPLETO: ${{ github.event_name == 'workflow_dispatch' && inputs.completo || 'false' }}
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci-areas.sh | tee -a "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          bash scripts/ci-areas.sh | tee -a "$GITHUB_OUTPUT"
       - name: plan the jobs
         id: plan
         env:
@@ -219,7 +221,7 @@ jobs:
           scripts: ${{ steps.areas.outputs.scripts }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          E2E: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e || 'false' }}
+          E2E_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e || 'false' }}
           SKIP: ${{ steps.areas.outputs.skip }}
           TESTED: ${{ steps.areas.outputs.tested }}
         run: |
@@ -240,6 +242,8 @@ jobs:
           name: nightly-develop-${{ steps.areas.outputs.tested }}
           path: nightly-develop.txt
           retention-days: 30
+          # A re-run attempt is the same run: without overwrite the second upload of the name fails.
+          overwrite: true
 
   # ═════════════════════════════════════════════════════════════════════════════════════════
   # T008 (013) — **`apps/admin` is covered by the five gates below WITHOUT a job of its own,
@@ -783,6 +787,7 @@ jobs:
           name: accessibility-results
           path: e2e-results/results.json
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 7
 
   test-e2e:
@@ -958,6 +963,7 @@ jobs:
           name: e2e-results
           path: e2e-results/results.json
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 7
 
   # ── The aggregate gate (FR-064, FR-071) ─────────────────────────────────────────────────
@@ -1068,7 +1074,7 @@ jobs:
           scripts: ${{ needs.changes.outputs.scripts || 'true' }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          E2E: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e || 'false' }}
+          E2E_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e || 'false' }}
           SKIP: ${{ needs.changes.outputs.skip || 'false' }}
         run: bash scripts/ci-verdict.sh
       # A red nightly becomes Jira bugs, one per failing end-to-end or accessibility test, without
