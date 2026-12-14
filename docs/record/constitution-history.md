@@ -17,6 +17,23 @@ Everything else the document had accumulated is preserved here **verbatim**:
 
 ## Part 0 — Amendments since 6.0.0 (newest first)
 
+### 8.0.0 — 2026-12-14 — checks run by changed area and by event; end-to-end leaves the merge path
+
+MAJOR: VII.1 redefined incompatibly (G.3). Until 7.1.0 every check ran on every pull request and again
+on every push, each billing at least a minute (end-to-end 11 min, integration 5–6, accessibility 2–3).
+Ported from mentoory and bds-ps: the `changes` job classifies the changed files and one table
+(`scripts/ci-verdict.sh`) decides which jobs run. Pull requests run only the fast checks of the areas
+they touch; the push to `develop` adds integration and accessibility; end-to-end runs nightly on
+`develop` (skipped when `develop` is unchanged since the last green nightly) and on every push to
+`main`, where it gates `deploy-prod`. New VII.9 (the policy) and VII.10 (a release needs a green
+nightly or manual end-to-end run on a commit containing it; a red nightly files Jira bugs and is fixed
+first). VII.3 now says a job the policy does not call for is not "a check that did not run"; a job it
+calls for that is skipped still is. The verdict no longer asserts "exactly 11 succeeded": it asserts
+that every job the table expects succeeded, and a coherence test keeps the workflow and the table
+equal. Migration note: a merge into `develop` no longer proves end-to-end; a regression there surfaces
+in the next nightly instead of before the merge, which is the accepted cost. The nightly fires only
+after this workflow reaches `main` (GitHub runs `schedule` from the default branch).
+
 ### 7.1.0 — 2026-12-09 — the repository's script tests join the pipeline
 
 MINOR: VII.1 materially expanded. The merge, review-gate, Jira and QA scripts ported in #34–#37 carry

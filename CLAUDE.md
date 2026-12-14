@@ -78,6 +78,15 @@ docs/record/       frozen history
   own). A PreToolUse hook (`scripts/guard-direct-merge.sh`, in `.claude/settings.json`) refuses a
   hand-typed `gh pr merge`. Before pushing a phase, `bash scripts/codex-review.sh` reviews the local
   diff against `develop`. Script tests: `bash scripts/tests/run-all.sh`.
+- **CI** (constitution VII.9, VII.10; `.github/workflows/verify.yml`): the `changes` job classifies the
+  diff (`scripts/ci-areas.sh` over `scripts/ci-changes.sh`) and `scripts/ci-verdict.sh` plans the jobs and
+  gives the single verdict (`verify` on PRs, `verify-push` otherwise). PRs run only the fast checks of the
+  touched areas; a push to `develop` adds integration and accessibility; end-to-end runs nightly on
+  `develop` (08:00 UTC) and on every push to `main`, before `deploy-prod`. Before a release to `main`, the
+  last nightly — or `gh workflow run verify.yml --ref develop -f motivo="…" -f e2e=true` — must be green
+  on a commit that contains the release; a red nightly files Jira bugs (label `e2e-nightly`) and is fixed
+  first. A check that starts reading a non-code file needs a rule in `scripts/ci-changes.sh`; GitHub
+  semantics relied on are in `docs/record/ci-external-facts.md`.
 - **Jira** (constitution W.10; project RS, shared with the other Programa Semilla products; this one is Product
   «MyNet»): `/speckit-jira-plan` (the `after_tasks` hook) creates the epic, stories and phase
   subtasks and writes their keys into `spec.md`/`tasks.md`; `scripts/jira-sync.sh stage …` moves them
