@@ -17,8 +17,8 @@
 # rebuilds the merge with `git merge-tree --write-tree --merge-base=M0 B0 H0`, and uses it only if that tree IS T0.
 # Areas = ci-changes.sh(paths that differ between T0 and this run's tree, rename detection off). Each green run
 # certifies its whole tree this way, by induction from the first full one, so scripts/ci-reuse-pr.sh (the develop push
-# reusing the PR's verify) still rests on a tree that passed every fast-lane job. If that diff touches CI itself
-# (.github/workflows/, scripts/ci-*.sh, scripts/lib/ci-ok-runs.sh) every area runs. Any doubt (API or git error,
+# reusing the PR's verify) still rests on a tree that passed every fast-lane job. If the diff (narrowed or whole) touches
+# CI itself (.github/workflows/, scripts/ci-*.sh, scripts/lib/ci-ok-runs.sh) every area runs. Any doubt (API or git error,
 # missing marker, a merge that does not rebuild to T0) classifies the whole PR: never fewer checks by error.
 set -uo pipefail
 merge="${1:-}" pr="${2:-}" head="${3:-}" head_ref="${4:-}" base_ref="${5:-}"
@@ -42,11 +42,22 @@ finish() { # <pr_since>
   rm -rf "$tmp"
   exit 0
 }
+# classify: the areas of $tmp/changed; a change to CI itself (another workflow, a CI script) runs every area, since the
+# classifier rules alone would send it to lint and test-scripts.
+classify() {
+  cat "$tmp/changed" >&2
+  if grep -qE '^(\.github/workflows/|scripts/ci-[^/]*\.sh$|scripts/lib/ci-ok-runs\.sh$)' "$tmp/changed"; then
+    echo "ci-pr-areas: CI itself changed: every area" >&2
+    bash "$here/ci-changes.sh" --all
+  else
+    bash "$here/ci-changes.sh" < "$tmp/changed"
+  fi
+}
 whole() { # <reason>: classify the whole PR (HEAD^1..HEAD of the merge commit)
   echo "ci-pr-areas: whole PR: $1" >&2
   if hex "$base" && git rev-parse -q --verify "$merge^2" >/dev/null 2>&1 &&
     git diff --no-renames --name-only "$base" "$merge" > "$tmp/changed" 2>/dev/null; then
-    tee /dev/stderr < "$tmp/changed" | bash "$here/ci-changes.sh"
+    classify
     echo "base=$base"
   else
     echo "ci-pr-areas: the checkout is not a usable merge commit: every area" >&2
@@ -104,12 +115,6 @@ rebuilt="$(git merge-tree --write-tree --merge-base="$m0" "$b0" "$h0" 2>/dev/nul
 [ "$rebuilt" = "$t0" ] || whole "the rebuilt merge ($rebuilt) is not the tree the green run tested ($t0)"
 git diff --no-renames --name-only "$t0" "$tree" > "$tmp/changed" 2>/dev/null || whole "cannot diff $t0..$tree"
 echo "ci-pr-areas: since the last green run of #$pr (head $h0, tree $t0):" >&2
-cat "$tmp/changed" >&2
-if grep -qE '^(\.github/workflows/|scripts/ci-[^/]*\.sh$|scripts/lib/ci-ok-runs\.sh$)' "$tmp/changed"; then
-  echo "ci-pr-areas: CI itself changed since the last green run: every area" >&2
-  bash "$here/ci-changes.sh" --all
-else
-  bash "$here/ci-changes.sh" < "$tmp/changed"
-fi
+classify
 echo "base=$t0"
 finish "$h0"

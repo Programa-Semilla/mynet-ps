@@ -200,7 +200,8 @@ real API from leaking into every component.
   push to a pull request runs only what changed since that pull request's last green `verify`; the
   push to `develop` skips the fast checks when the merged pull request's head had the same tree and
   a green `verify`; the push to `main` skips the fast checks, integration and accessibility when a
-  green `develop` `verify-push` run had the same tree and no later run of that tree went red, but
+  green `develop` `verify-push` run had the same tree and no later run of that tree (nightly
+  included) went red, but
   always runs end-to-end. Any doubt in deciding a reuse runs the checks; a change to the CI workflow
   or its scripts reclassifies a pull request in full.
 - **VII.10** **A release needs a green end-to-end run.** A release (`develop` → `main`) MUST NOT

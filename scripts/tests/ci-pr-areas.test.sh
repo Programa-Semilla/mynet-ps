@@ -115,6 +115,12 @@ eq 'near miss: scripts/cix.sh is not a CI file: scripts and lint' "$(areas "$m4"
 git checkout -q --detach "$m5"
 eq 'another workflow changed since the green run: every area' "$(areas "$m5" "$f5")" "$ALL | base=$t2 pr_since=$f2 "
 
+runs
+git checkout -q --detach "$m3"
+eq 'first run (whole PR) touching scripts/ci-changes.sh: every area' "$(areas "$m3" "$f3")" "$ALL | base=$c0 pr_since=all "
+git checkout -q --detach "$m4"
+eq 'first run (whole PR), near miss scripts/cix.sh: the PR areas plus scripts, not every area' "$(areas "$m4" "$f4")" "typecheck lint unit component build accessibility e2e scripts | base=$c0 pr_since=all "
+runs "$(run 7 1 100 develop)"
 git checkout -q --detach "$m2"
 touch "$FIX/fail"
 eq 'gh fails: the whole PR' "$(areas "$m2" "$f2")" "$WHOLE"
