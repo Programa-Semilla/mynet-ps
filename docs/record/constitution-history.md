@@ -32,7 +32,12 @@ nor a skipped required check; a job it calls for that is skipped still is. The v
 that every job the table expects succeeded, and a coherence test keeps the workflow and the table
 equal. Migration note: a merge into `develop` no longer proves end-to-end; a regression there surfaces
 in the next nightly instead of before the merge, which is the accepted cost. The nightly fires only
-after this workflow reaches `main` (GitHub runs `schedule` from the default branch).
+after this workflow reaches `main` (GitHub runs `schedule` from the default branch). VII.9 also
+allows reuse of an identical tree (mentoory #173, #175, #202): a later push to a pull request runs only
+what changed since its last green `verify`; a push to `develop` skips the fast checks when the merged
+pull request's head had the same tree and a green `verify` (only up-to-date pull requests qualify); a
+release skips the fast checks, integration and accessibility when a green `develop` `verify-push` run had
+the same tree and no later run of it went red, and always runs end-to-end. Every doubt runs the checks.
 
 ### 7.1.0 — 2026-12-09 — the repository's script tests join the pipeline
 

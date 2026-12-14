@@ -18,14 +18,23 @@
 #   E2E_INPUT     workflow_dispatch input `e2e`: true|false|empty (empty = false)
 #   SKIP          true when the nightly found develop unchanged since its last green run: nothing but `changes` is
 #                 expected (empty = false)
+#   REUSED        false|pr|develop (empty = false): output `reused` of `changes`, the reuse decision of this run.
+#                 pr       only on a push to develop (scripts/ci-reuse-pr.sh): the merged PR's head had the same tree
+#                          and a green `verify`, so the fast lane is not expected; integration/accessibility still are.
+#                 develop  only on a push to main (scripts/ci-reuse-develop.sh): a green develop `verify-push` run had
+#                          the same tree, so the fast lane, integration and accessibility are not expected; e2e (and the
+#                          migrations it needs) still is: it gates deploy-prod.
+#                 Any other combination of REUSED and event is invalid (exit 2): a reuse is legitimate only where the
+#                 table says so.
+#   REUSE_FROM    free text for the summary (what was reused), optional
 #   NEEDS_JSON    toJSON(needs) of the verdict job (not for --plan / --expected)
 # Event policy (the table below):
 #   fast lane     typecheck lint test-unit test-component contract build test-scripts: when their area is touched, on
-#                 every event.
-#   integration, accessibility: their area, never on a pull_request.
+#                 every event, unless REUSED (pr or develop) says a green run already checked this exact tree.
+#   integration, accessibility: their area, never on a pull_request, nor on a release reusing develop (REUSED=develop).
 #   e2e           not by area: on schedule (the nightly), on a push to main (the release, gates deploy-prod) and on a
 #                 manual run with e2e=true. Never on a pull_request or a push to develop.
-#   migrations    its area, or whenever integration, accessibility or e2e run (they `need` it: a skipped migrations
+#   migrations    its area (fast lane: not under reuse), or whenever integration, accessibility or e2e run (they `need` it: a skipped migrations
 #                 would skip them).
 # Exit: 0 green; 1 red; 2 invalid input (never green by error).
 # Every job's `if:` in verify.yml must read `needs.changes.outputs.run_<job>`: scripts/tests/ci-verdict.test.sh checks it.
@@ -47,8 +56,19 @@ e2e_input="${E2E_INPUT:-false}"
 case "$e2e_input" in true | false) ;; *) echo "ci-verdict: E2E_INPUT must be true, false or empty, got «$e2e_input»" >&2; exit 2 ;; esac
 skip="${SKIP:-false}"
 case "$skip" in true | false) ;; *) echo "ci-verdict: SKIP must be true, false or empty, got «$skip»" >&2; exit 2 ;; esac
+reused="${REUSED:-false}"
+case "$reused" in
+  false) ;;
+  pr) if [ "$event" != push ] || [ "$ref" != refs/heads/develop ]; then
+      echo "ci-verdict: REUSED=pr is only valid on a push to develop (EVENT=$event, REF=${ref:-})" >&2; exit 2; fi ;;
+  develop) if [ "$event" != push ] || [ "$ref" != refs/heads/main ]; then
+      echo "ci-verdict: REUSED=develop is only valid on a push to main (EVENT=$event, REF=${ref:-})" >&2; exit 2; fi ;;
+  *) echo "ci-verdict: REUSED must be false, pr, develop or empty, got «$reused»" >&2; exit 2 ;;
+esac
+reuse_from="${REUSE_FROM:-}"
 
-slow_ok() { [ "$event" != pull_request ]; }
+fast_ok() { [ "$reused" = false ]; }                                  # the fast lane, unless reused
+slow_ok() { [ "$event" != pull_request ] && [ "$reused" != develop ]; } # integration, accessibility
 e2e_event() {
   [ "$event" = schedule ] || { [ "$event" = push ] && [ "$ref" = refs/heads/main ]; } ||
     { [ "$event" = workflow_dispatch ] && [ "$e2e_input" = true ]; }
@@ -57,17 +77,17 @@ expected_for() { # <job> -> 0 when the job must succeed
   [ "$1" = changes ] && return 0
   [ "$skip" = false ] || return 1
   case "$1" in
-    typecheck) [ "$typecheck" = true ] ;;
-    lint) [ "$lint" = true ] ;;
-    test-unit) [ "$unit" = true ] ;;
-    test-component) [ "$component" = true ] ;;
-    contract) [ "$contract" = true ] ;;
-    build) [ "$build" = true ] ;;
-    test-scripts) [ "$scripts" = true ] ;;
+    typecheck) [ "$typecheck" = true ] && fast_ok ;;
+    lint) [ "$lint" = true ] && fast_ok ;;
+    test-unit) [ "$unit" = true ] && fast_ok ;;
+    test-component) [ "$component" = true ] && fast_ok ;;
+    contract) [ "$contract" = true ] && fast_ok ;;
+    build) [ "$build" = true ] && fast_ok ;;
+    test-scripts) [ "$scripts" = true ] && fast_ok ;;
     test-integration) [ "$integration" = true ] && slow_ok ;;
     test-accessibility) [ "$accessibility" = true ] && slow_ok ;;
     test-e2e) e2e_event ;;
-    migrations) [ "$migrations" = true ] || expected_for test-integration || expected_for test-accessibility ||
+    migrations) { [ "$migrations" = true ] && fast_ok; } || expected_for test-integration || expected_for test-accessibility ||
       expected_for test-e2e ;;
     *) return 1 ;; # a job outside the table is not required (but its failure is still red)
   esac
@@ -121,7 +141,8 @@ verdict="VERDE"; [ "$red" = 0 ] || verdict="ROJO"
 area_line=""; for a in "${areas[@]}"; do area_line+="$a=${!a} "; done
 {
   echo "### Veredicto de CI: $verdict"
-  echo "Evento=$event · ref=${ref:-n/a} · e2e manual=$e2e_input · nocturno sin cambios=$skip"
+  echo "Evento=$event · ref=${ref:-n/a} · e2e manual=$e2e_input · nocturno sin cambios=$skip · reutilizado=$reused"
+  [ -z "$reuse_from" ] || echo "Reutilizado de: $reuse_from"
   echo "Áreas: ${area_line% }"
   echo
   printf '%s\n' "${lines[@]}" | sed 's/^/    /'

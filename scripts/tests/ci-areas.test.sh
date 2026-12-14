@@ -96,5 +96,38 @@ eq 'dispatch on another branch: since its merge base with origin/develop' \
   "$(EVENT=workflow_dispatch REF=refs/heads/feature SHA="$f1" areas)" "| base=$c1 skip=false tested= "
 eq 'dispatch on main: everything' "$(EVENT=workflow_dispatch REF=refs/heads/main SHA="$c3" areas)" "$ALL | base=all skip=false tested= "
 
+# --- reuse wiring: ci-areas.sh with fake decisions next to it (the decisions have their own tests) ---
+mkdir -p "$work/s"
+cp "$here/../ci-areas.sh" "$here/../ci-changes.sh" "$here/../ci-pr-areas.sh" "$work/s/"
+printf '#!/usr/bin/env bash\necho "$*" > "$FIX/reuse-args"\n[ -z "${FAKE_SLEEP:-}" ] || sleep "$FAKE_SLEEP"\nprintf "%%b" "$FAKE_OUT"\nexit "${FAKE_CODE:-0}"\n' > "$work/s/ci-reuse-pr.sh"
+cp "$work/s/ci-reuse-pr.sh" "$work/s/ci-reuse-develop.sh"
+reuse() { # -> reused=… | reuse_from=…
+  bash "$work/s/ci-areas.sh" 2>"$work/err" | awk -F= '$1 == "reused" || $1 == "reuse_from" {o = o $0 " | "} END {print o}'
+}
+H=0123456789abcdef0123456789abcdef01234567
+runs develop-runs.json "7:$c2:success"
+rm -f "$FIX/reuse-args"
+eq 'develop push: the PR decision says reused=true: reused=pr' \
+  "$(EVENT=push REF=refs/heads/develop SHA="$c3" FAKE_OUT='reused=true\n' reuse)" "reused=pr | reuse_from=the merged pull request of $c3 (its green verify) | "
+eq '… and it was asked with the sha and the last green base' "$(cat "$FIX/reuse-args")" "$c3 $c2"
+eq 'develop push: reused=false: no reuse' "$(EVENT=push REF=refs/heads/develop SHA="$c3" FAKE_OUT='reused=false\n' reuse)" "reused=false | reuse_from= | "
+eq 'develop push: near miss reused=True: no reuse' "$(EVENT=push REF=refs/heads/develop SHA="$c3" FAKE_OUT='reused=True\n' reuse)" "reused=false | reuse_from= | "
+runs develop-runs.json
+rm -f "$FIX/reuse-args"
+eq 'develop push without a green base: never asked, no reuse' "$(EVENT=push REF=refs/heads/develop SHA="$c3" FAKE_OUT='reused=true\n' reuse)" "reused=false | reuse_from= | "
+[ ! -f "$FIX/reuse-args" ] && ok '… the PR decision was not called' || ko 'the PR decision was called without a base'
+OKD="reused=true\nreuse_commit=$H\nreuse_run=42\n"
+eq 'release: the develop decision says yes: reused=develop' "$(EVENT=push REF=refs/heads/main SHA="$c3" FAKE_OUT="$OKD" reuse)" "reused=develop | reuse_from=develop $H (run 42) | "
+eq 'release: lines in another order still count' "$(EVENT=push REF=refs/heads/main SHA="$c3" FAKE_OUT="reuse_run=42\nreuse_commit=$H\nreused=true" reuse)" "reused=develop | reuse_from=develop $H (run 42) | "
+for bad in "${OKD}extra=1\n" "${OKD}reused=true\n" "reused=true\nreuse_commit=${H:0:39}\nreuse_run=42\n" "reused=true\nreuse_commit=$H\nreuse_run=4x2\n" "reused=true\n" "${OKD}garbage\n"; do
+  eq "release: a doubtful answer («$(printf '%b' "$bad" | tr '\n' ' ' | cut -c1-40)…») is no reuse" \
+    "$(EVENT=push REF=refs/heads/main SHA="$c3" FAKE_OUT="$bad" reuse)" "reused=false | reuse_from= | "
+done
+eq 'release: the decision exits 1 after saying yes: no reuse' "$(EVENT=push REF=refs/heads/main SHA="$c3" FAKE_OUT="$OKD" FAKE_CODE=1 reuse)" "reused=false | reuse_from= | "
+eq 'release: the decision hangs past CI_REUSE_TIMEOUT: no reuse' "$(EVENT=push REF=refs/heads/main SHA="$c3" FAKE_OUT="$OKD" FAKE_SLEEP=5 CI_REUSE_TIMEOUT=1 reuse)" "reused=false | reuse_from= | "
+eq 'release areas are still every area under reuse (the verdict decides the skips)' \
+  "$(EVENT=push REF=refs/heads/main SHA="$c3" FAKE_OUT="$OKD" bash "$work/s/ci-areas.sh" 2>/dev/null | grep -c '=true$')" 11
+eq 'schedule and dispatch never reuse' "$(EVENT=workflow_dispatch REF=refs/heads/main SHA="$c3" FAKE_OUT="$OKD" reuse)" "reused=false | reuse_from= | "
+
 [ "$fails" = 0 ] || { echo "ci-areas.test: $fails failed"; exit 1; }
 echo "ci-areas.test: all passed"

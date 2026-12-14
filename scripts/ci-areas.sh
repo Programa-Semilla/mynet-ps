@@ -11,16 +11,25 @@
 #   skip=true|false      true only on a nightly whose develop commit equals the last green nightly's: nothing runs
 #   tested=<sha>         the commit this run tests, every job checks it out (on schedule the develop HEAD, which is NOT
 #                        github.sha: a scheduled run starts on the default branch, main); empty = the event's own commit
+#   reused=false|pr|develop  the reuse decision (scripts/ci-verdict.sh REUSED): `pr` on a push to develop whose merged PR
+#                        had the same tree and a green verify (scripts/ci-reuse-pr.sh); `develop` on a push to main whose
+#                        tree a green develop verify-push run had (scripts/ci-reuse-develop.sh); false otherwise
+#   reuse_from=<text>    what was reused, for the summary (empty unless reused)
+#   pr_since=<sha>|all   pull_request only: the previous green head diffed from (scripts/ci-pr-areas.sh)
 # The changed paths go to stderr for the log.
 #
-#   pull_request        HEAD is the merge commit GitHub builds (checkout fetch-depth 2): HEAD^1..HEAD is exactly what
-#                       the PR changes against its current base. A HEAD without two parents -> every area.
-#                       (Phase 2 hook: «only what changed since this PR's own last green verify» narrows `base` here.)
+#   pull_request        HEAD is the merge commit GitHub builds (checkout fetch-depth 2). scripts/ci-pr-areas.sh: only
+#                       what changed since this PR's own last green verify (env PR_NUMBER, PR_HEAD, HEAD_REF, BASE_REF),
+#                       else HEAD^1..HEAD, exactly what the PR changes against its current base. A HEAD without two
+#                       parents -> every area.
 #   push to develop     since the head of the last successful verify run of a push to develop (fetch-depth 0). Not
 #                       `github.event.before`: a red or cancelled previous run would lose its changes. No usable green
 #                       run (API error, none, not an ancestor: a force push) -> every area.
-#                       (Phase 2 hook: reuse of the merged PR's green verify when the trees are equal.)
-#   push to main        every area (the release; phase 2 hook: reuse of a green develop run with the same tree).
+#                       Then scripts/ci-reuse-pr.sh: reused=pr when the merged PR's head has this tree and a green
+#                       verify, and the last green develop run is the only parent (the fast lane is then skipped).
+#   push to main        every area (the release; fetch-depth 0). Then scripts/ci-reuse-develop.sh: reused=develop when a
+#                       green develop verify-push run had this tree and no later run with it went red (the fast lane,
+#                       integration and accessibility are then skipped; e2e always runs). Any doubt: reused=false.
 #   schedule            the nightly: HEAD is develop (checkout ref develop). Every area, unless the last successful
 #                       scheduled run carries the artifact `nightly-develop-<this sha>`: then skip=true.
 #   workflow_dispatch   completo=true -> every area. On develop: as a push to develop. On main: every area. On another
@@ -32,6 +41,9 @@ repo="${GITHUB_REPOSITORY:-}"
 [ -n "$sha" ] || sha="$(git rev-parse HEAD)"
 
 zero=0000000000000000000000000000000000000000
+used_base="" reused=false reuse_from="" pr_since=""
+# Bound on each reuse decision (the job has 5 minutes); a hang or a kill is a doubt: no reuse.
+reuse_timeout="${CI_REUSE_TIMEOUT:-120}"
 usable() { # <candidate> <tip>: a full sha that exists here and is an ancestor of <tip>
   [[ "$1" =~ ^[0-9a-f]{40}$ ]] && [ "$1" != "$zero" ] &&
     git cat-file -e "$1^{commit}" 2>/dev/null && git merge-base --is-ancestor "$1" "$2" 2>/dev/null
@@ -40,6 +52,7 @@ everything() { # <reason>
   echo "ci-areas: $1: every area" >&2
   bash "$here/ci-changes.sh" --all
   echo "base=all"
+  used_base=all
 }
 diff_from() { # <base> <tip>
   local changed
@@ -48,6 +61,33 @@ diff_from() { # <base> <tip>
   printf '%s\n' "$changed" >&2
   printf '%s\n' "$changed" | bash "$here/ci-changes.sh"
   echo "base=$1"
+  used_base="$1"
+}
+# reuse_pr: after since_last_green_develop, whether the merged PR's green verify covers this exact tree.
+reuse_pr() {
+  local out
+  [ "$used_base" != all ] || { echo "ci-areas: no reuse: no green develop base" >&2; return; }
+  out="$(timeout --kill-after=5 "$reuse_timeout" bash "$here/ci-reuse-pr.sh" "$sha" "$used_base")" || out=""
+  if [ "$out" = reused=true ]; then reused=pr reuse_from="the merged pull request of $sha (its green verify)"; fi
+}
+# reuse_develop: on a release, whether a green develop run covers this exact tree. Only the exact three lines
+# reused=true, reuse_commit=<40 hex>, reuse_run=<digits> (any order, nothing else) count; anything else is a doubt.
+reuse_develop() {
+  local out code=0 line key value seen=" " r="" c="" n=""
+  out="$(timeout --kill-after=5 "$reuse_timeout" bash "$here/ci-reuse-develop.sh" "$sha")" || code=$?
+  [ "$code" = 0 ] || { echo "ci-areas: no reuse: the decision exited $code" >&2; return; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    key="${line%%=*}" value="${line#*=}"
+    if [ "$key" = "$line" ]; then echo "ci-areas: no reuse: unreadable line «$line»" >&2; return; fi
+    case "$seen" in *" $key "*) echo "ci-areas: no reuse: repeated key «$key»" >&2; return ;; esac
+    seen+="$key "
+    case "$key" in
+      reused) r="$value" ;; reuse_commit) c="$value" ;; reuse_run) n="$value" ;;
+      *) echo "ci-areas: no reuse: unexpected key «$key»" >&2; return ;;
+    esac
+  done <<<"$out"
+  [ "$r" = true ] && [[ "$c" =~ ^[0-9a-f]{40}$ ]] && [[ "$n" =~ ^[0-9]+$ ]] || return 0
+  reused=develop reuse_from="develop $c (run $n)"
 }
 # Newest successful run of verify.yml for <query>, by run_number (the API does not document its order). Prints the
 # run's `<id> <head_sha>`, nothing when there is none; fails when gh fails.
@@ -68,12 +108,13 @@ since_last_green_develop() {
 skip=false tested=""
 case "$event" in
   pull_request)
-    if git rev-parse -q --verify "HEAD^2" >/dev/null 2>&1 && git rev-parse -q --verify "HEAD^1" >/dev/null; then
-      diff_from "$(git rev-parse HEAD^1)" "$(git rev-parse HEAD)"
-    else everything "the pull_request checkout is not a merge commit"; fi ;;
+    out="$(bash "$here/ci-pr-areas.sh" "$(git rev-parse HEAD)" "${PR_NUMBER:-}" "${PR_HEAD:-}" "${HEAD_REF:-}" "${BASE_REF:-}")"
+    printf '%s\n' "$out" | grep -v '^pr_since='
+    pr_since="$(sed -n 's/^pr_since=//p' <<<"$out")" ;;
   push)
     case "$ref" in
-      refs/heads/develop) since_last_green_develop ;;
+      refs/heads/develop) since_last_green_develop; reuse_pr ;;
+      refs/heads/main) everything "push to main (the release)"; reuse_develop ;;
       *) everything "push to ${ref}" ;;
     esac ;;
   schedule)
@@ -107,3 +148,6 @@ case "$event" in
 esac
 echo "skip=$skip"
 echo "tested=$tested"
+echo "reused=$reused"
+echo "reuse_from=$reuse_from"
+[ "$event" != pull_request ] || echo "pr_since=${pr_since:-all}"

@@ -103,6 +103,39 @@ mapfile -t R < <(results skipped); run 'nightly with develop unchanged: green wi
 SKIP=''
 mapfile -t R < <(results skipped); run 'nightly with changes: skipped jobs are red' 1 "${R[@]}"
 
+# --- reuse (REUSED): legitimate skips only where the table says so ---
+all_areas; EVENT=push REF=refs/heads/develop REUSED=pr; export REUSED
+eq 'develop push reusing the PR: only integration, accessibility and their migrations' "$(expected)" \
+  'changes migrations test-integration test-accessibility'
+areas lint scripts
+eq 'develop push reusing the PR, scripts only: nothing but changes (migrations by area is fast lane)' "$(expected)" changes
+mapfile -t R < <(results skipped); run 'develop push reused, scripts only: everything skipped is green' 0 "${R[@]}"
+all_areas
+mapfile -t R < <(results skipped migrations=success test-integration=success test-accessibility=success)
+run 'develop push reused: fast lane skipped, slow green: green' 0 "${R[@]}"
+mapfile -t R < <(results skipped migrations=success test-integration=success)
+run 'develop push reused: accessibility skipped is still red' 1 "${R[@]}"
+mapfile -t R < <(results skipped migrations=success test-integration=success test-accessibility=success lint=failure)
+run 'develop push reused: a fast-lane job that ran and failed is still red' 1 "${R[@]}"
+REF=refs/heads/main REUSED=develop
+eq 'release reusing develop: e2e and its migrations only' "$(expected)" 'changes migrations test-e2e'
+plan="$(bash "$script" --plan)"
+grep -qx 'run_test_e2e=true' <<<"$plan" && grep -qx 'run_build=false' <<<"$plan" && grep -qx 'run_test_integration=false' <<<"$plan" &&
+  ok '--plan under reuse: e2e runs, build and integration do not' || ko "plan under reuse: $plan"
+mapfile -t R < <(results skipped migrations=success test-e2e=success); run 'release reused: e2e green is green' 0 "${R[@]}"
+mapfile -t R < <(results skipped migrations=success test-e2e=skipped); run 'release reused: e2e skipped is red' 1 "${R[@]}"
+mapfile -t R < <(results skipped test-e2e=success); run 'release reused: migrations skipped is red (e2e needs it)' 1 "${R[@]}"
+REUSED=''
+mapfile -t R < <(results skipped migrations=success test-e2e=success); run 'release NOT reused: same skips are red' 1 "${R[@]}"
+for bad in 'pull_request refs/heads/develop pr' 'push refs/heads/main pr' 'push refs/heads/develop develop' \
+  'schedule refs/heads/main develop' 'workflow_dispatch refs/heads/develop pr' 'push refs/heads/develop true' \
+  'push refs/heads/developx pr'; do
+  read -r e r u <<<"$bad"
+  code=0; EVENT=$e REF=$r REUSED=$u bash "$script" --plan >/dev/null 2>&1 || code=$?
+  eq "REUSED=$u on $e $r is invalid (exit 2)" "$code" 2
+done
+unset REUSED
+
 # --- invalid input never green ---
 code=0; NEEDS_JSON='{"changes":{"result":"neutral"}}' bash "$script" >/dev/null 2>&1 || code=$?; eq 'unknown result: exit 2' "$code" 2
 code=0; NEEDS_JSON='not json' bash "$script" >/dev/null 2>&1 || code=$?; eq 'invalid JSON: exit 2' "$code" 2

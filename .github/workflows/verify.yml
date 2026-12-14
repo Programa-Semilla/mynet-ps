@@ -21,9 +21,13 @@ name: verify
 #     table). Each job's `if:` reads its `run_<job>` output.
 #   - pull_request (draft or not): only the fast-lane jobs whose areas the PR touches; never
 #     integration, accessibility or e2e. A PR touching only specs/brainstorm/docs/record runs none.
+#   - pull_request pushes after the first: only what changed since that PR's last green `verify`.
 #   - push to develop: the areas changed since the last green develop run, integration and
-#     accessibility included; no e2e.
-#   - push to main (the release): everything, e2e included; deploy-prod needs it green.
+#     accessibility included; no e2e. The fast lane is skipped when the merged PR's head had the
+#     same tree and a green `verify` (reuse).
+#   - push to main (the release): everything, e2e included; deploy-prod needs it green. The fast
+#     lane, integration and accessibility are skipped when a green develop `verify-push` run had
+#     the same tree and no later run with it went red (reuse); e2e always runs.
 #   - schedule (the nightly, 08:00 UTC = 02:00 Costa Rica): everything on develop, e2e included,
 #     unless develop has not changed since the last green nightly. A red nightly files Jira bugs
 #     (scripts/ci-nightly-jira.sh). `schedule` runs from the DEFAULT branch (main), so it starts
@@ -145,16 +149,23 @@ jobs:
   # Decides what this run must check: scripts/ci-areas.sh (what changed for this event, through
   # scripts/ci-changes.sh) and scripts/ci-verdict.sh --plan (which jobs run for those areas on
   # this event). Every other job needs it and reads `run_<job>`; the verdict jobs recompute the
-  # same table from `areas` and compare. Phase-2 reuse rules extend scripts/ci-areas.sh and add
-  # outputs here.
+  # same table from `areas` and compare. Reuse (output `reused`): a PR run narrows to what changed
+  # since its own last green `verify` (scripts/ci-pr-areas.sh); a push to develop skips the fast
+  # lane when the merged PR's head had this tree and a green `verify` (scripts/ci-reuse-pr.sh); a
+  # push to main skips the fast lane, integration and accessibility when a green develop
+  # `verify-push` run had this tree (scripts/ci-reuse-develop.sh). e2e never reuses.
   changes:
     name: changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # `actions: read` lists the last green develop run and the last green nightly's artifacts.
+    # `actions: read` lists runs, jobs and the last green nightly's artifacts; `checks: read` reads
+    # check runs and the `ci-pr-tested` annotation of a PR's last green run; `pull-requests: read`
+    # finds the PR a develop push merged (commits/<sha>/pulls).
     permissions:
       contents: read
       actions: read
+      checks: read
+      pull-requests: read
     outputs:
       typecheck: ${{ steps.areas.outputs.typecheck }}
       lint: ${{ steps.areas.outputs.lint }}
@@ -172,6 +183,9 @@ jobs:
       # The commit every job checks out: develop's HEAD on the nightly, empty (the event's own
       # commit) otherwise.
       tested: ${{ steps.areas.outputs.tested }}
+      # false | pr | develop: what this run reuses (scripts/ci-verdict.sh REUSED decides the skips).
+      reused: ${{ steps.areas.outputs.reused }}
+      reuse_from: ${{ steps.areas.outputs.reuse_from }}
       run_typecheck: ${{ steps.plan.outputs.run_typecheck }}
       run_lint: ${{ steps.plan.outputs.run_lint }}
       run_test_unit: ${{ steps.plan.outputs.run_test_unit }}
@@ -187,12 +201,13 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
-          # pull_request: the merge commit and its base parent (HEAD^1..HEAD is the PR's diff).
-          # push to develop and manual runs: the history back to the last green run. Strings: a
-          # bare 0 is falsy in an expression.
+          # pull_request: the merge commit and its base parent (HEAD^1..HEAD is the PR's diff; the
+          # last green run's commits are fetched by sha). push (develop: the history back to the
+          # last green run and the merged PR's head; main: the develop commits whose trees are
+          # compared) and manual runs: full history. Strings: a bare 0 is falsy in an expression.
           fetch-depth: >-
             ${{ github.event_name == 'pull_request' && '2'
-            || ((github.event_name == 'push' && github.ref == 'refs/heads/develop') || github.event_name == 'workflow_dispatch') && '0'
+            || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && '0'
             || '1' }}
       - name: classify the changed files
         id: areas
@@ -202,9 +217,17 @@ jobs:
           SHA: ${{ github.event_name != 'schedule' && github.sha || '' }}
           COMPLETO: ${{ github.event_name == 'workflow_dispatch' && inputs.completo || 'false' }}
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          CI_PR_MARKER_FILE: ${{ runner.temp }}/ci-pr-tested
         run: |
           set -euo pipefail
           bash scripts/ci-areas.sh | tee -a "$GITHUB_OUTPUT"
+          # The tree this PR run tests, as an annotation of this job: the next run of the PR reads it
+          # from its last green run (scripts/ci-pr-areas.sh).
+          if [ -s "$CI_PR_MARKER_FILE" ]; then echo "::notice title=ci-pr-tested::$(cat "$CI_PR_MARKER_FILE")"; fi
       - name: plan the jobs
         id: plan
         env:
@@ -223,6 +246,8 @@ jobs:
           REF: ${{ github.ref }}
           E2E_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e || 'false' }}
           SKIP: ${{ steps.areas.outputs.skip }}
+          REUSED: ${{ steps.areas.outputs.reused }}
+          REUSE_FROM: ${{ steps.areas.outputs.reuse_from }}
           TESTED: ${{ steps.areas.outputs.tested }}
         run: |
           set -euo pipefail
@@ -231,6 +256,9 @@ jobs:
             echo "::notice title=Nightly::develop ${TESTED} already passed the last green nightly: nothing to run."
           fi
           if [ -n "$TESTED" ]; then echo "Tested commit (develop): \`${TESTED}\`" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$REUSED" != false ]; then
+            echo "::notice title=Reuse::same tree as ${REUSE_FROM}: the checks it passed are skipped (reused=${REUSED})."
+          fi
       # The develop commit this nightly tests, as an artifact name: the next nightly reads it from
       # the last GREEN scheduled run to skip when develop has not moved (scripts/ci-areas.sh).
       - name: record the nightly's develop commit
@@ -1076,6 +1104,9 @@ jobs:
           REF: ${{ github.ref }}
           E2E_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e || 'false' }}
           SKIP: ${{ needs.changes.outputs.skip || 'false' }}
+          # A failed `changes` leaves it empty: no reuse, everything expected.
+          REUSED: ${{ needs.changes.outputs.reused || 'false' }}
+          REUSE_FROM: ${{ needs.changes.outputs.reuse_from }}
         run: bash scripts/ci-verdict.sh
       # A red nightly becomes Jira bugs, one per failing end-to-end or accessibility test, without
       # duplicating an open one (scripts/ci-nightly-jira.sh). Without the Jira variables it warns
