@@ -3,7 +3,7 @@
 #
 # Build context is the repository root. PUSH_VAPID_PUBLIC_KEY is baked into the attendee build
 # (it is public by design); empty builds the client without notifications.
-FROM node:22-slim AS build
+FROM mirror.gcr.io/library/node:22-slim AS build
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable
@@ -15,7 +15,7 @@ RUN VITE_UAT_MARKER=false VITE_API_BASE_URL=/api PUSH_VAPID_PUBLIC_KEY="$PUSH_VA
       pnpm --filter @mynet/web build \
  && VITE_API_BASE_URL=/api pnpm --filter @mynet/admin build
 
-FROM caddy:2.10-alpine
+FROM mirror.gcr.io/library/caddy:2.10-alpine
 COPY deploy/gcp/Caddyfile /etc/caddy/Caddyfile
 COPY deploy/vm/maintenance/index.html /srv/maintenance/index.html
 COPY --from=build /app/apps/web/dist /srv/web

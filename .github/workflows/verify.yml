@@ -508,7 +508,7 @@ jobs:
     # ─────────────────────────────────────────────────────────────────────────────────────
     services:
       postgres:
-        image: postgres:17
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_USER: mynet
           POSTGRES_PASSWORD: mynet
@@ -592,7 +592,7 @@ jobs:
     # ─────────────────────────────────────────────────────────────────────────────────────
     services:
       postgres:
-        image: postgres:17
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_USER: mynet
           POSTGRES_PASSWORD: mynet
@@ -756,7 +756,7 @@ jobs:
     # ─────────────────────────────────────────────────────────────────────────────────────
     services:
       postgres:
-        image: postgres:17
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_USER: mynet
           POSTGRES_PASSWORD: mynet
@@ -885,7 +885,7 @@ jobs:
     # ─────────────────────────────────────────────────────────────────────────────────────
     services:
       postgres:
-        image: postgres:17
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_USER: mynet
           POSTGRES_PASSWORD: mynet
