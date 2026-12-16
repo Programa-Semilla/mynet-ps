@@ -21,7 +21,7 @@
 # as reviewed-but-untried until T080 has been performed.
 # ─────────────────────────────────────────────────────────────────────────────────────────
 
-FROM node:22-slim AS base
+FROM mirror.gcr.io/library/node:22-slim AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable
