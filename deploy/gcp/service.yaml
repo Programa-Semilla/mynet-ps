@@ -1,0 +1,117 @@
+# The `mynet` Cloud Run service: three containers in one instance.
+#
+#   web    -> Caddy, the ingress (port 8080): serves both clients, proxies /api to the API
+#   api    -> the Fastify API (apps/api/Dockerfile) on 127.0.0.1:3000
+#   sqlproxy -> Cloud SQL Auth Proxy on 127.0.0.1:5432, so DATABASE_URL stays a plain TCP URL
+#
+# Rendered by deploy.sh with envsubst and an explicit variable list.
+#
+# **Instance-based billing (cpu-throttling false) with minScale 0, on purpose.** The API keeps
+# working after it answers: push fan-out (notifications/background.ts) and the hourly retention
+# sweep (maintenance.ts). Request-based billing throttles CPU to near zero after the response,
+# which would stall both. With minScale 0 an idle service still costs nothing: an instance lives
+# at most ~15 minutes after its last request.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: mynet
+  labels:
+    cloud.googleapis.com/location: ${REGION}
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "2"
+        run.googleapis.com/cpu-throttling: "false"
+        run.googleapis.com/startup-cpu-boost: "true"
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/container-dependencies: '{"web":["api"],"api":["sqlproxy"]}'
+    spec:
+      serviceAccountName: ${RUNTIME_SA}
+      containerConcurrency: 40
+      timeoutSeconds: 60
+      containers:
+        - name: web
+          image: ${WEB_IMAGE}
+          ports:
+            - containerPort: 8080
+          env:
+            - name: APP_DOMAIN
+              value: "${APP_DOMAIN}"
+            - name: MAINTENANCE
+              value: "${MAINTENANCE}"
+          resources:
+            limits:
+              cpu: "0.25"
+              memory: 256Mi
+          startupProbe:
+            tcpSocket:
+              port: 8080
+        - name: api
+          image: ${API_IMAGE}
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: API_HOST
+              value: 127.0.0.1
+            - name: API_PORT
+              value: "3000"
+            - name: WEB_ORIGIN
+              value: https://${APP_DOMAIN}
+            - name: TRUSTED_PROXY_HOPS
+              value: "${TRUSTED_PROXY_HOPS}"
+            - name: PUSH_VAPID_PUBLIC_KEY
+              value: "${PUSH_VAPID_PUBLIC_KEY}"
+            - name: PUSH_VAPID_SUBJECT
+              value: "${PUSH_VAPID_SUBJECT}"
+            - name: MAIL_FROM
+              value: "${MAIL_FROM}"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: mynet-database-url, key: latest }
+            - name: AUTH_PASSWORD_PEPPER
+              valueFrom:
+                secretKeyRef: { name: mynet-auth-password-pepper, key: latest }
+            - name: AUTH_ATTEMPT_HASH_KEY
+              valueFrom:
+                secretKeyRef: { name: mynet-auth-attempt-hash-key, key: latest }
+            - name: PUSH_VAPID_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef: { name: mynet-push-vapid-private-key, key: latest }
+            # Production refuses to start without a real mail provider (SinkMailService guard).
+            - name: MAIL_SMTP_URL
+              valueFrom:
+                secretKeyRef: { name: mynet-mail-smtp-url, key: latest }
+            - name: MAIL_OPERATOR_ADDRESS
+              value: "${MAIL_OPERATOR_ADDRESS}"
+          resources:
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /ready
+              port: 3000
+            periodSeconds: 3
+            failureThreshold: 20
+        - name: sqlproxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.18.2
+          args:
+            - --port=5432
+            - --health-check
+            - --http-address=0.0.0.0
+            - --http-port=9090
+            - ${CLOUDSQL_INSTANCE}
+          resources:
+            limits:
+              cpu: "0.25"
+              memory: 256Mi
+          startupProbe:
+            httpGet:
+              path: /startup
+              port: 9090
+            periodSeconds: 2
+            failureThreshold: 30
