@@ -23,10 +23,10 @@ spec:
   template:
     metadata:
       annotations:
-        autoscaling.knative.dev/minScale: "0"
-        autoscaling.knative.dev/maxScale: "2"
-        run.googleapis.com/cpu-throttling: "false"
-        run.googleapis.com/startup-cpu-boost: "true"
+        autoscaling.knative.dev/minScale: '0'
+        autoscaling.knative.dev/maxScale: '2'
+        run.googleapis.com/cpu-throttling: 'false'
+        run.googleapis.com/startup-cpu-boost: 'true'
         run.googleapis.com/execution-environment: gen2
         run.googleapis.com/container-dependencies: '{"web":["api"],"api":["sqlproxy"]}'
     spec:
@@ -40,12 +40,12 @@ spec:
             - containerPort: 8080
           env:
             - name: APP_DOMAIN
-              value: "${APP_DOMAIN}"
+              value: '${APP_DOMAIN}'
             - name: MAINTENANCE
-              value: "${MAINTENANCE}"
+              value: '${MAINTENANCE}'
           resources:
             limits:
-              cpu: "0.25"
+              cpu: '0.25'
               memory: 256Mi
           startupProbe:
             tcpSocket:
@@ -60,17 +60,17 @@ spec:
             - name: API_HOST
               value: 0.0.0.0
             - name: API_PORT
-              value: "3000"
+              value: '3000'
             - name: WEB_ORIGIN
               value: https://${APP_DOMAIN}
             - name: TRUSTED_PROXY_HOPS
-              value: "${TRUSTED_PROXY_HOPS}"
+              value: '${TRUSTED_PROXY_HOPS}'
             - name: PUSH_VAPID_PUBLIC_KEY
-              value: "${PUSH_VAPID_PUBLIC_KEY}"
+              value: '${PUSH_VAPID_PUBLIC_KEY}'
             - name: PUSH_VAPID_SUBJECT
-              value: "${PUSH_VAPID_SUBJECT}"
+              value: '${PUSH_VAPID_SUBJECT}'
             - name: MAIL_FROM
-              value: "${MAIL_FROM}"
+              value: '${MAIL_FROM}'
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef: { name: mynet-database-url, key: latest }
@@ -88,10 +88,10 @@ spec:
               valueFrom:
                 secretKeyRef: { name: mynet-mail-smtp-url, key: latest }
             - name: MAIL_OPERATOR_ADDRESS
-              value: "${MAIL_OPERATOR_ADDRESS}"
+              value: '${MAIL_OPERATOR_ADDRESS}'
           resources:
             limits:
-              cpu: "1"
+              cpu: '1'
               memory: 1Gi
           startupProbe:
             httpGet:
@@ -109,7 +109,7 @@ spec:
             - ${CLOUDSQL_INSTANCE}
           resources:
             limits:
-              cpu: "0.25"
+              cpu: '0.25'
               memory: 256Mi
           startupProbe:
             httpGet:
