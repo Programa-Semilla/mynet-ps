@@ -55,8 +55,10 @@ spec:
           env:
             - name: NODE_ENV
               value: production
+            # 0.0.0.0, not 127.0.0.1: Cloud Run's startup probe reaches a sidecar on the
+            # instance address, not loopback. Only the web container's port is exposed outside.
             - name: API_HOST
-              value: 127.0.0.1
+              value: 0.0.0.0
             - name: API_PORT
               value: "3000"
             - name: WEB_ORIGIN
