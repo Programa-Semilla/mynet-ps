@@ -7,7 +7,7 @@
 # gcloud offers no PATCH for HTTP jobs, so each job POSTs with X-HTTP-Method-Override: PATCH, which Google APIs honour.
 # Each job retries up to 5 times (Cloud SQL answers 409 while another operation, such as maintenance, is running).
 # Four jobs call Google's APIs directly with a dedicated service account, so nothing in the app changes.
-# They do what deploy/gcp/power.sh does: the database starts at 07:50 so it is ready when traffic opens at 08:00.
+# They do what deploy/gcp/power.sh does: the database starts at 07:30 (a start has taken ~10 min) so it is ready when traffic opens at 08:00.
 set -euo pipefail
 
 : "${PROJECT:?set PROJECT}"
@@ -44,7 +44,7 @@ job() { # name cron uri body
     --oauth-service-account-email "$SA" --oauth-token-scope https://www.googleapis.com/auth/cloud-platform >/dev/null
   echo "   $verb $1 ($2 ${TZ_NAME})"
 }
-job mynet-db-on   "50 7 * * 1-5" "$SQL_URI" '{"settings":{"activationPolicy":"ALWAYS"}}'
+job mynet-db-on   "30 7 * * 1-5" "$SQL_URI" '{"settings":{"activationPolicy":"ALWAYS"}}'
 job mynet-app-on  "0 8 * * 1-5"  "$RUN_URI" '{"ingress":"INGRESS_TRAFFIC_ALL"}'
 job mynet-app-off "0 20 * * 1-5" "$RUN_URI" '{"ingress":"INGRESS_TRAFFIC_INTERNAL_ONLY"}'
 job mynet-db-off  "5 20 * * 1-5" "$SQL_URI" '{"settings":{"activationPolicy":"NEVER"}}'
