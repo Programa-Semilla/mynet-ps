@@ -6,7 +6,7 @@
 # Prints one `<area>=true|false` line per job, ready for $GITHUB_OUTPUT:
 #   typecheck lint unit component contract migrations build integration accessibility e2e scripts
 # and then `pipeline=true|false`: the CI definition itself changed (verify.yml, scripts/ci-*.sh,
-# scripts/lib/ci-ok-runs.sh). Not a job: it makes a pull request also run test-e2e, so a broken e2e job is seen on the PR
+# scripts/lib/ci-ok-runs.sh, scripts/lib/ci-nightly-runs.sh). Not a job: it makes a pull request also run test-e2e, so a broken e2e job is seen on the PR
 # and not first on main (scripts/ci-verdict.sh). `--all` leaves it false (it means "every check", not "CI changed").
 # These are AREAS (what the files can affect). Whether a job then runs on this event (integration/accessibility never on
 # a PR, e2e only on the nightly, a release, a manual run or a PR with pipeline=true) is decided by scripts/ci-verdict.sh
@@ -25,7 +25,7 @@
 #               mail-sink-production read deploy/vm/) and integration (security-headers reads deploy/vm/deploy.sh).
 #   scripts     scripts/*.sh, scripts/lib/, scripts/tests/, .githooks/, .github/ (other workflows): test-scripts and lint
 #               (shellcheck of .githooks/, prettier of yaml/json/md fixtures). scripts/ci-*.sh and
-#               scripts/lib/ci-ok-runs.sh also set pipeline.
+#               scripts/lib/ci-ok-runs.sh and scripts/lib/ci-nightly-runs.sh also set pipeline.
 #   app         apps/api/, packages/, contracts/, GroundZero/ (seed and unit read the prototype), assets/ (brand
 #               pipelines), scripts/*.mjs and scripts/local/ (unit runs scripts/**/*.test.mjs, build runs the audits),
 #               root manifests and configs: every job except test-scripts.
@@ -57,7 +57,7 @@ else
       specs/* | brainstorm/* | docs/record/* | .specify/* | CLAUDE.md | */CLAUDE.md) ;;
       deploy/*) lint=true unit=true integration=true ;;
       scripts/*.mjs | scripts/local/*) app ;;
-      scripts/ci-*.sh | scripts/lib/ci-ok-runs.sh) scripts=true lint=true pipeline=true ;;
+      scripts/ci-*.sh | scripts/lib/ci-ok-runs.sh | scripts/lib/ci-nightly-runs.sh) scripts=true lint=true pipeline=true ;;
       scripts/* | .githooks/* | .github/*) scripts=true lint=true ;;
       apps/web/* | apps/admin/*)
         typecheck=true lint=true unit=true component=true build=true accessibility=true e2e=true ;;

@@ -2,8 +2,9 @@
 # shellcheck disable=SC2015 # «A && ok || ko»: ok never fails
 # Proves scripts/ci-areas.sh on a throwaway git repository with a fake `gh`: the PR merge-commit diff, the push to
 # develop since the last green run (newest by run_number, not by list order; a non-ancestor = everything; an API error =
-# everything), the release, the nightly skip (only on an exact artifact name of the last GREEN nightly dispatch run; near miss:
-# a longer name with the same prefix) and the manual run (completo, develop, another branch).
+# everything), the release, the nightly (Sunday: everything; Monday to Saturday: since the last nightly that reached a
+# verdict when it was green, a skip on its very commit, everything after a red one; cancelled, in-progress, manual, push
+# and other-branch runs ignored) and the manual run (completo, develop, another branch).
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/../ci-areas.sh"
@@ -40,11 +41,11 @@ c3="$(commit scripts/x.sh)"
 git branch feature "$c1"; git checkout -q feature; f1="$(commit specs/001/spec.md)"; git checkout -q develop
 git update-ref refs/remotes/origin/develop "$c3"
 
-runs() { # <file> <run_number:sha:conclusion[:event[:branch[:display title]]]>… (default push, develop)
+runs() { # <file> <run_number:sha:conclusion[:event[:branch[:display title[:status]]]]>… (default push, develop, completed)
   local f="$1"; shift
   printf '%s\n' "$@" | jq -Rn '{workflow_runs: [inputs | select(length > 0) | split(":") | {id: (.[0] | tonumber + 1000),
-    run_number: (.[0] | tonumber), head_sha: .[1], conclusion: .[2], event: (.[3] // "push"), head_branch: (.[4] // "develop"),
-    display_title: (.[5] // "x")}]}' > "$FIX/$f"
+    run_number: (.[0] | tonumber), head_sha: .[1], conclusion: (if .[2] == "null" then null else .[2] end),
+    event: (.[3] // "push"), head_branch: (.[4] // "develop"), display_title: (.[5] // "x"), status: (.[6] // "completed")}]}' > "$FIX/$f"
 }
 areas() { # -> the true areas, then base/skip/tested lines
   bash "$script" 2>"$work/err" | awk -F= '$2 == "true" && $1 != "skip" {a = a $1 " "} $1 ~ /^(base|skip|tested)$/ {o = o $0 " "} END {print a "| " o}'
@@ -73,27 +74,32 @@ eq 'pull_request: HEAD^1..HEAD of the merge commit (specs only: nothing)' "$(EVE
 git checkout -q "$c2"
 eq 'pull_request: not a merge commit, everything' "$(EVENT=pull_request SHA="$c2" areas)" "$ALL | base=all skip=false tested= "
 
-# the nightly: a workflow_dispatch on develop with NIGHTLY=true (the schedule only dispatches it)
+# the nightly: a workflow_dispatch on develop with NIGHTLY=true (the schedule only dispatches it). CI_WEEKDAY 1 = Monday.
 git checkout -q develop
 NT='verify (nightly, develop)'
-nightly() { EVENT=workflow_dispatch REF="${1:-refs/heads/develop}" NIGHTLY=true SHA="$c3" areas; }
-runs nightly-runs.json "3:aaaa:success:workflow_dispatch:develop:$NT" "4:bbbb:success:workflow_dispatch:develop:$NT" \
-  "6:cccc:failure:workflow_dispatch:develop:$NT" "7:dddd:success:workflow_dispatch:develop:verify (manual): x" \
-  "8:eeee:success:push:develop:$NT" "9:ffff:success:workflow_dispatch:feature:$NT"
-echo "{\"artifacts\":[{\"name\":\"nightly-develop-$c3\"}]}" > "$FIX/artifacts-1004.json"
-echo "{\"artifacts\":[{\"name\":\"nightly-develop-$c2\"}]}" > "$FIX/artifacts-1006.json"
-for i in 1007 1008 1009; do echo "{\"artifacts\":[{\"name\":\"nightly-develop-$c2\"}]}" > "$FIX/artifacts-$i.json"; done
-eq 'nightly: develop unchanged since the last green nightly: skip (newer red nightly, manual run, push and other-branch runs ignored)' \
-  "$(nightly)" "| base=$c3 skip=true tested=$c3 "
-echo "{\"artifacts\":[{\"name\":\"nightly-develop-${c3}x\"},{\"name\":\"nightly-develop-$c2\"}]}" > "$FIX/artifacts-1004.json"
-eq 'nightly: near-miss artifact name and an older commit: everything' "$(nightly)" "$ALL | base=all skip=false tested=$c3 "
-runs nightly-runs.json "6:cccc:failure:workflow_dispatch:develop:$NT"
-eq 'nightly: only a red nightly before: everything' "$(nightly)" "$ALL | base=all skip=false tested=$c3 "
+nightly() { EVENT=workflow_dispatch REF="${1:-refs/heads/develop}" NIGHTLY=true SHA="$c3" CI_WEEKDAY="${2:-1}" areas; }
+noise=("7:$c3:success:workflow_dispatch:develop:verify (manual): x" "8:$c3:success:push:develop:$NT"
+  "9:$c3:success:workflow_dispatch:feature:$NT" "10:$c3:cancelled:workflow_dispatch:develop:$NT"
+  "11:$c3:null:workflow_dispatch:develop:$NT:in_progress" "5:$c3:skipped:workflow_dispatch:develop:$NT")
+runs nightly-runs.json "3:$c1:success:workflow_dispatch:develop:$NT" "4:$c2:success:workflow_dispatch:develop:$NT" "${noise[@]}"
+eq 'weekday nightly: scoped since the last green nightly (manual, push, other branch, cancelled, in-progress, skipped ignored)' \
+  "$(nightly)" "lint scripts | base=$c2 skip=false tested=$c3 "
+eq 'Sunday nightly: everything, whatever the last nightly' "$(nightly refs/heads/develop 7)" "$ALL | base=all skip=false tested=$c3 "
+eq 'near miss: Saturday (6) is still scoped' "$(nightly refs/heads/develop 6)" "lint scripts | base=$c2 skip=false tested=$c3 "
+runs nightly-runs.json "4:$c2:success:workflow_dispatch:develop:$NT" "6:$c3:success:workflow_dispatch:develop:$NT" "${noise[@]}"
+eq 'weekday nightly: the last nightly was green on this very commit: skip' "$(nightly)" "| base=$c3 skip=true tested=$c3 "
+eq 'Sunday nightly on that same commit: everything, never a skip' "$(nightly refs/heads/develop 7)" "$ALL | base=all skip=false tested=$c3 "
+runs nightly-runs.json "4:$c3:success:workflow_dispatch:develop:$NT" "6:$c2:failure:workflow_dispatch:develop:$NT" "${noise[@]}"
+eq 'weekday nightly: the last nightly was red (an older green one on this commit does not count): everything' \
+  "$(nightly)" "$ALL | base=all skip=false tested=$c3 "
+runs nightly-runs.json "4:$f1:success:workflow_dispatch:develop:$NT"
+eq 'weekday nightly: the last green commit is not an ancestor: everything' "$(nightly)" "$ALL | base=all skip=false tested=$c3 "
+runs nightly-runs.json "${noise[@]}"
+eq 'weekday nightly: no previous nightly with a verdict: everything' "$(nightly)" "$ALL | base=all skip=false tested=$c3 "
+runs nightly-runs.json "6:$c3:success:workflow_dispatch:develop:$NT"
 touch "$FIX/fail"
 eq 'nightly: gh fails: everything, never a skip' "$(nightly)" "$ALL | base=all skip=false tested=$c3 "
 rm "$FIX/fail"
-runs nightly-runs.json "4:bbbb:success:workflow_dispatch:develop:$NT"
-echo "{\"artifacts\":[{\"name\":\"nightly-develop-$c3\"}]}" > "$FIX/artifacts-1004.json"
 eq 'nightly off develop: everything, never a skip' "$(nightly refs/heads/feature)" "$ALL | base=all skip=false tested=$c3 "
 runs develop-runs.json "5:$c0:success" "7:$c1:success:workflow_dispatch" "8:$c2:success:push:main"
 eq 'last green develop run: a dispatch or another branch in the answer is filtered out' \
@@ -111,7 +117,9 @@ eq 'dispatch on main: everything' "$(EVENT=workflow_dispatch REF=refs/heads/main
 
 # --- reuse wiring: ci-areas.sh with fake decisions next to it (the decisions have their own tests) ---
 mkdir -p "$work/s"
+mkdir -p "$work/s/lib"
 cp "$here/../ci-areas.sh" "$here/../ci-changes.sh" "$here/../ci-pr-areas.sh" "$work/s/"
+cp "$here/../lib/ci-nightly-runs.sh" "$work/s/lib/"
 printf '#!/usr/bin/env bash\necho "$*" > "$FIX/reuse-args"\n[ -z "${FAKE_SLEEP:-}" ] || sleep "$FAKE_SLEEP"\nprintf "%%b" "$FAKE_OUT"\nexit "${FAKE_CODE:-0}"\n' > "$work/s/ci-reuse-pr.sh"
 cp "$work/s/ci-reuse-pr.sh" "$work/s/ci-reuse-develop.sh"
 reuse() { # -> reused=… | reuse_from=…

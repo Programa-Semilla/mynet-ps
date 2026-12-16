@@ -108,7 +108,7 @@ unset JIRA_API_TOKEN
 
 http_code=""
 jira() { # <método> <ruta> [<archivo json>]: cuerpo en $tmp/resp, estado en $http_code (000 si no hubo conexión)
-  local args=(-sS -K "$tmp/auth" -o "$tmp/resp" -w '%{http_code}' -X "$1" -H 'Accept: application/json')
+  local args=(-sS --connect-timeout 10 --max-time 30 -K "$tmp/auth" -o "$tmp/resp" -w '%{http_code}' -X "$1" -H 'Accept: application/json')
   if [ -n "${3:-}" ]; then args+=(-H 'Content-Type: application/json' --data-binary "@$3"); fi
   http_code="$(curl "${args[@]}" "${base_url}$2" 2> "$tmp/err")" || { http_code=000; : > "$tmp/resp"; }
 }

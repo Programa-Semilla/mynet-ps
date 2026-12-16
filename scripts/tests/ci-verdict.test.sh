@@ -55,6 +55,10 @@ REF=refs/heads/main; eq 'push to main: everything, e2e included' "$(expected)" "
 REF=refs/heads/mainline; eq 'near miss: refs/heads/mainline is not main (no e2e)' "$(expected | grep -c test-e2e || true)" 0
 REF=refs/heads/develop EVENT=workflow_dispatch NIGHTLY=true; eq 'the nightly (dispatch of develop): everything' "$(expected)" "${JOBS[*]}"
 SKIP=true; eq 'nightly with develop unchanged: only changes' "$(expected)" changes
+SKIP='' E2E_INPUT=true e2e=false; eq 'scoped nightly without the e2e area: no e2e, even with the dispatch'"'"'s e2e=true' \
+  "$(expected | grep -c test-e2e || true)" 0
+e2e=true; eq 'scoped nightly with the e2e area: e2e' "$(expected | grep -c test-e2e)" 1
+E2E_INPUT=''
 SKIP='' NIGHTLY='' EVENT=workflow_dispatch REF=refs/heads/develop
 eq 'manual without e2e: no e2e' "$(expected | grep -c test-e2e || true)" 0
 E2E_INPUT=true; eq 'manual with e2e=true: e2e' "$(expected | grep -c test-e2e)" 1

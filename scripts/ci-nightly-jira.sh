@@ -17,7 +17,8 @@
 #   failing tests is a broken environment, not ten bugs: one Bug «E2E nocturno: N pruebas fallan» listing them.
 #
 # Bug (conventions of scripts/qa-jira-bug.sh): project RS, type Bug (10010), Product «MyNet» (customfield_10044),
-# priority High, labels `e2e-nightly` and `mynet`; summary «E2E nocturno: <identity>» cut at 250 characters and right-trimmed (Jira's cap is
+# Product Version «develop+<short sha>» (customfield_10045, text, REQUIRED on RS bugs: without it Jira answers HTTP 400;
+# bds-ps #1165), no priority (not on RS's Bug create screen; createmeta read 2026-12-16), labels `e2e-nightly` and `mynet`; summary «E2E nocturno: <identity>» cut at 250 characters and right-trimmed (Jira's cap is
 # 255; two identities equal in their first 250 characters become one bug listing both). Dedupe: every open
 # (statusCategory != Done) RS bug labelled e2e-nightly AND mynet (RS is shared with other products, which use
 # e2e-nightly too), all pages, then the exact summary here (never Jira's ~, which is tokenized and fuzzy).
@@ -30,6 +31,7 @@ PROJECT_KEY="RS"
 BUG_TYPE_ID="10010"
 PRODUCT_FIELD="customfield_10044"
 PRODUCT_VALUE="MyNet"
+VERSION_FIELD="customfield_10045"
 LABEL="e2e-nightly"
 REPO_LABEL="mynet"
 
@@ -88,7 +90,7 @@ description() { # <tests \n-escaped> -> ADF JSON
         para("Commit de develop: " + $sha)]
       + (if ($ts | length) > 0 then [para("Pruebas que fallan (también tras el reintento; navegadores):"), items($ts)] else [] end)
       + (if ($js | length) > 0 then [para("Jobs rojos:"), items($js)] else [] end)
-      + [para("Arreglar la prueba o el producto antes de la próxima release a main (constitución 8.0.0).")])}'
+      + [para("Arreglar la prueba o el producto antes de la próxima release a main: un nocturno rojo la bloquea (constitución VII.10, scripts/ci-nightly-gate.sh).")])}'
 }
 
 if $dry; then
@@ -112,7 +114,7 @@ printf 'header = "Authorization: Basic %s"\n' "$(printf '%s:%s' "$JIRA_EMAIL" "$
 chmod 600 "$tmp/auth"; unset JIRA_API_TOKEN
 http_code=""
 jira() { # <method> <path> [<json body file>]
-  local a=(-sS -K "$tmp/auth" -o "$tmp/resp" -w '%{http_code}' -X "$1" -H 'Accept: application/json')
+  local a=(-sS --connect-timeout 10 --max-time 30 -K "$tmp/auth" -o "$tmp/resp" -w '%{http_code}' -X "$1" -H 'Accept: application/json')
   if [ -n "${3:-}" ]; then a+=(-H 'Content-Type: application/json' --data-binary "@$3"); fi
   http_code="$(curl "${a[@]}" "${base_url}$2")" || { echo "ci-nightly-jira: sin conexión con Jira ($1 $2)" >&2; exit 1; }
 }
@@ -144,8 +146,9 @@ for p in "${plan[@]}"; do
   else
     jq -nc --arg project "$PROJECT_KEY" --arg itype "$BUG_TYPE_ID" --arg summary "$summary" --arg pf "$PRODUCT_FIELD" \
       --arg pv "$PRODUCT_VALUE" --arg l1 "$LABEL" --arg l2 "$REPO_LABEL" --argjson d "$(description "$tests")" \
-      '{fields: ({project: {key: $project}, issuetype: {id: $itype}, summary: $summary, priority: {name: "High"},
-        labels: [$l1, $l2], description: $d} + {($pf): {value: $pv}})}' > "$tmp/issue.json"
+      --arg vf "$VERSION_FIELD" --arg vv "develop+${sha:0:7}" \
+      '{fields: ({project: {key: $project}, issuetype: {id: $itype}, summary: $summary,
+        labels: [$l1, $l2], description: $d} + {($pf): {value: $pv}} + {($vf): $vv})}' > "$tmp/issue.json"
     jira POST "/rest/api/3/issue" "$tmp/issue.json"
     [ "$http_code" = 201 ] || { echo "ci-nightly-jira: no se pudo crear el bug (HTTP $http_code): $(jira_error)" >&2; exit 1; }
     k="$(jq -r '.key' "$tmp/resp")"
