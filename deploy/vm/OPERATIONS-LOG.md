@@ -375,3 +375,172 @@ real administrative rows, because none exists. The shapes are verified; the data
 
 **Recorded by**: the 011 implementation.
 ---
+
+## 2026-08-15 — the administrative site is published. **First deploy since 2026-08-11, and the first time `apps/admin` has ever been served anywhere.**
+
+**Act**: an `A` record for `admin.mynet-dev.programasemilla.com` was created at GoDaddy by the
+owner, then `deploy/vm/deploy.sh uat --migrate` was run by hand from a developer machine.
+
+**Result**: `https://admin.mynet-dev.programasemilla.com` serves the administrative product over
+its own Let's Encrypt certificate, obtained automatically once the name resolved. The attendee
+host is unchanged and healthy. Migrations `0009`, `0011` and `0012` applied — the database went
+from 9 applied migrations to 12.
+
+### The VM had been four features behind, and nothing said so
+
+The running stack was the 2026-08-11 deploy. Everything from 013 onward existed only in the
+repository:
+
+| Checked before deploying                                 | State found                                             |
+| -------------------------------------------------------- | ------------------------------------------------------- |
+| Applied migrations                                       | 9 (through `0008`) — `0009`, `0011`, `0012` all pending |
+| `operators`, `session_enrolments`, `vocabulary_*` tables | absent                                                  |
+| Admin site block in live Caddyfile                       | absent                                                  |
+| `/srv/admin` content                                     | absent                                                  |
+
+**CI has never deployed anything.** `deploy-uat` reports _"UAT deployment credentials are not
+configured, so there is nothing to do"_ — `AZURE_CREDENTIALS` is the one secret 2026-08-11 left
+unset, pending a service principal. Every deploy to date has been by hand. Until 2026-08-15 the
+push run carrying that job was also being cancelled at birth (see `fix/post-merge-verification`),
+so the notice had never been read by anybody.
+
+### Verified after the deploy
+
+| Check                                              | Result                                        |
+| -------------------------------------------------- | --------------------------------------------- |
+| `https://mynet-dev…` document                      | 200, `<title>MyNet</title>`                   |
+| `https://admin.mynet-dev…` document                | 200, `<title>MyNet Administration</title>`    |
+| Admin certificate                                  | `CN=admin.mynet-dev…`, Let's Encrypt, 90 days |
+| `POST /api/admin/session` on the **attendee** host | **404** — the Caddyfile's boundary holds      |
+| `POST /api/admin/session` on the **admin** host    | 401 — the route exists and refuses            |
+
+That 404/401 pair is the property `Caddyfile` argues for at length: the administrative API is
+reachable on `admin.<host>` and **nowhere else**, so no administrative session cookie can be
+planted on the attendee origin.
+
+### Three findings, and the backup one is the serious one
+
+1. **No backup has ever been taken on this host, and `backup.sh` cannot run.** `BACKUP_DIR` is
+   empty, there is no cron entry and no systemd timer, and `./backup.sh status` fails with
+   `syntax error near unexpected token 'newline'`. The cause is that the script `source`s `.env`
+   with bash while `MAIL_FROM` holds an **unquoted RFC 5322 display-name address** — the `<` and
+   `>` are redirection operators to a shell. Docker Compose parses the same file correctly, which
+   is why the API has always booted and nothing surfaced it. **`backups/` is also owned by `root`
+   while the script runs as `azureuser`**, so a second failure was waiting behind the first.
+   Standing decision 17 makes backups a governance obligation — "at least daily, automated" — and
+   they have never run. UAT carries no data worth restoring, so this costs nothing **here** and
+   would cost everything in production.
+2. **A pre-migration dump was therefore taken by hand** —
+   `backups/pre-014-manual-20260816T012211Z.dump`, 112K, custom format, written with `sudo`
+   because of the ownership above.
+3. **There are real sign-ups on UAT.** Of 7 attendees, 3 are `@example.com` fixtures and **4 are
+   genuine accounts** on `gmail.com` and `programasemilla.com`, created 2026-08-11 and 08-12
+   (one is a typo'd address). Decision 30 describes this environment as carrying _seeded data
+   only_, with FR-067 _"satisfied by the data rather than by the door"_. That is now drift rather
+   than fact. It also has an immediate operational consequence — see below.
+
+### Administrative sign-in is impossible, and that is the documented safe state
+
+`operators = 0`. The seed creates the two operator identities and it has not been run since 013
+merged, so there is no identity for `pnpm admin:bootstrap` to give a credential to; it would
+report `no-such-operator`. `ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD` are correspondingly
+unset on the host, which `.env.example` calls _"the correct state for any environment where no
+human has yet been made responsible for it (register entry 21 is still open)"_.
+
+**`ADMIN_ORIGIN` is deliberately still unset** and must stay so: Caddy proxies `/api/*` beneath
+the admin host, so administrative calls are same-origin and never reach CORS. Setting it here
+would widen the API's allow-list to an origin nobody named.
+
+The only documented route to a credential is `pnpm db:seed`, and **that deletes every attendee** —
+`attendeeSeed.clear` is unconditional, and the seed runner takes no module argument. With four
+real accounts present, re-seeding is destructive and was **not** run. Resolving this is an owner
+decision, not a deploy step.
+
+**Recorded by**: the session that promoted `develop` to `main` and shipped
+`fix/post-merge-verification`.
+
+## 2026-08-16 — 012 T001/T007: backups verified, operator credential issued, and NO re-seed — the environment had moved
+
+**State found** (all queried live): 40 tables, migrations current; `attendees = 3` — **exactly the
+three seeded fixtures; the 4 genuine accounts the previous entry records are already gone**;
+`operators = 2`, of which `operator@mynet.invalid` holds a **chosen** credential
+(`credential_is_initial = false`) and `second.operator@mynet.invalid` held none; `events = 4` (the
+three seeded plus an operator-authored conference named "test"); `admin_audit_entries = 5`.
+Somebody re-seeded and bootstrapped this environment after the previous entry was written and did
+not log it — inferred from the data, not witnessed.
+
+**T001 — the existing dump is not a safety net, so a fresh one was taken and verified.**
+`backups/pre-014-manual-20260816T012211Z.dump` restores cleanly (`pg_restore` exit 0 into a
+throwaway `postgres:17` container) but contains **31 of the live 40 tables** — the whole
+administrative domain (`operators`, `admin_audit_entries`, `organizer_assignments`,
+`report_resolutions`) and 014's tables are absent, so it captures a pre-013 schema and cannot
+back today's database. A fresh dump was taken and verified the same way:
+`backups/pre-012-reseed-20260816T174158Z.dump` (139K, custom format, restore exit 0, 40 tables,
+counts spot-checked: attendees 3, events 4, operators 2, audit entries 5).
+
+**T007 — executed WITHOUT the re-seed, and the reasoning is the record.** FR-1100's authorization
+to destroy rested on the owner's statement that _the 4 genuine accounts_ are disposable. Those
+accounts no longer exist; what a re-seed would destroy **today** is the owner's chosen operator
+credential (FR-993 does not survive a re-seed — see README), the authored "test" conference, and
+the 5-entry audit trail — none of which was declared disposable. FR-1100's substance (seeded
+attendee data only) is **already true**, so the destructive half was skipped rather than performed
+on a stale premise. What was performed, non-destructively:
+
+1. `pnpm admin:seed-operators` (012's additive command) from a local checkout of
+   `spec/012-launch-readiness` over the runbook's SSH tunnel — the deployed image predates the
+   command, and this is the transport T007 asks to be recorded. Outcome: **clean no-op** over an
+   operator holding a chosen credential — live proof of research R2's trap case (the pre-012
+   table-wide self-check would have thrown here) — with `attendees` unchanged at 3 (SC-1210, on
+   the real host).
+2. `docker compose run --rm api node dist/admin/bootstrap.js` on the VM with the bootstrap pair
+   set for `second.operator@mynet.invalid` → `credential-set` (FR-1101). The values were passed
+   per-invocation and are **not** in `.env`.
+3. `POST https://admin.mynet-dev.programasemilla.com/api/admin/session` with that credential →
+   **204 with the session cookie**, over real TLS at the real admin host (SC-1209). FR-992 will
+   force replacement at first sign-in; the initial credential is with the walk coordinator, not
+   in this file.
+
+**Decision 30 compliance is therefore a present fact restored by somebody else's unlogged
+re-seed, held non-destructively by this session** — and, as FR-1103 asks this log to say: it is
+restored _at a moment_ rather than guaranteed over time, because public sign-up stays open by
+design.
+
+**Recorded by**: the 012 implementation session, 2026-08-16.
+
+**T006 addendum, same session — mail sent from this host for the first time.** Sign-up
+(`POST /auth/sign-up`, 204) and reset-request (`POST /auth/reset-request`, 202, 627ms — a real
+outbound call) were issued against the live host for `danny.perez.u@gmail.com`; the API logged
+**no** `transactional mail could not be delivered` warning for either, so both messages were
+accepted by Mailgun. **Outstanding human half**: open the inbox, confirm both links resolve — the
+verification link and the reset link — then this line can be marked confirmed. This deliberately
+creates one genuine account on UAT (the walk's edge case 5: recorded, walk continues); it is the
+owner's own address and doubles as the walk's real-inbox account.
+
+## 2026-08-16 — 012 T028–T030: backups WORK on this host, off-host copy included, restore exercised
+
+**FR-1148's breach is closed, live.** In order:
+
+1. **The repaired `backup.sh` was shipped to the host** (T027's fix — `.env` read as data, never
+   sourced as shell; the RFC 5322 `MAIL_FROM` that killed `status` no longer can, and nor can any
+   future value holding a shell metacharacter). `backups/` ownership corrected
+   (root → `azureuser`); `BACKUP_DIR` was already the mounted default.
+2. **The off-host target now exists**: storage account `stmynetuatbackups` (rg-mynet-uat,
+   centralus, Standard_LRS, subscription pinned per decision 32), container `backups`, and a
+   **write-only SAS** (`sp=cw`, HTTPS-only, expires 2027-08-16) written into the VM `.env` — the
+   runbook's own design: a compromised VM can add backups and can neither read nor destroy the
+   history. _One trap recorded for the next operator: writing the SAS with `sed` corrupts it —
+   `&` in a replacement means "the whole match" — which produced an HTTP 409 until rewritten
+   literally. The literal `.env` parser in `backup.sh` handles the 5-`&` SAS correctly._
+3. **A full run is green end to end**: dump → verified readable → off-host copy confirmed by the
+   service (Content-MD5, HTTP 201) → prune. `exit=0 success`, where every previous run on this
+   host had failed at step 0.
+4. **The schedule is installed and PROVEN to fire**: `./backup.sh install` wrote the daily 02:30
+   entry; a temporary one-minute `# mynet-backup-proof` entry was added, a scheduled run fired at
+   18:03:02Z and succeeded (artifacts 3 → 4), and the proof entry was removed. The daily entry
+   remains.
+5. **T030 — the restore, on the real host** (011's undischarged T081, paid off): the newest
+   scheduled artifact restored into a throwaway `postgres:17` container — exit 0, 40 tables,
+   counts spot-checked (attendees 4, operators 2, events 4) — then the container destroyed.
+   Walk scenarios 006/3d and 011/8 no longer fail at step 1.
+
+**Recorded by**: the 012 implementation session, 2026-08-16.

@@ -23,9 +23,12 @@ import {
   HttpReportRepository,
   HttpSessionNotesRepository,
   HttpVocabularyRepository,
+  heldConferences,
+  sweepExpired,
   type CacheScope,
   type LocalCache,
 } from '@mynet/data/http'
+import { NotAuthenticatedError, SessionExpiredError } from '@mynet/data'
 import type { ConnectivityService, PlatformServices } from '@mynet/platform'
 import { webDevices, WebLocalCache } from '@mynet/platform/web'
 
@@ -89,38 +92,73 @@ export const createServices = (): PlatformServices => {
   // callers opt into.
   // ─────────────────────────────────────────────────────────────────────────────────────────
   const store: LocalCache = new WebLocalCache()
+
+  // ─────────────────────────────────────────────────────────────────────────────────────────
+  // **Review finding I1 — the one deletion that does not depend on who is signed in.**
+  //
+  // Every other purge in this file names an attendee: sign-out, account deletion and withdrawal
+  // all take `identity.current()`, and the decorator's expiry branch only ever sees an entry
+  // somebody read. **The device the retention fix was written for is the one where none of those
+  // ever happen again** — the account was deleted elsewhere, or a session ended and was never
+  // re-established, so the client renders signed-out, issues no conference-scoped read and
+  // resolves no identity. Its programme, saved set and **notes** would sit in IndexedDB forever.
+  //
+  // So this fires here, before anything is wired, reading nothing but a stamp and a clock. It is
+  // **not** the mechanism constitution v5.4.0 R1 rejects: R1 refuses to purge on an authorization
+  // refusal, because that means classifying why a session ended, and an idle timeout is
+  // indistinguishable from a deleted account at that call site. This classifies nothing and
+  // deletes only entries FIX-201 has already declared unreadable by any caller.
+  //
+  // **Fire-and-forget, with an explicit catch, so it can never affect rendering.** Every
+  // `LocalCache` member fails towards "nothing there" rather than throwing, so the `catch` should
+  // be unreachable — it is written anyway because a substituted store is not bound by that
+  // contract, and a retention sweep must not be able to blank the application.
+  // ─────────────────────────────────────────────────────────────────────────────────────────
+  void sweepExpired(store).catch(() => undefined)
+
   const identity = attendeeIdentity()
   // Written by the decorators as they serve reads, read by the staleness stamp (FR-216).
   const freshness = createFreshnessRegistry()
 
   // ───────────────────────────────────────────────────────────────────────────────────────
-  // **Identity and the active conference are cached too, and they have to be.**
+  // **The active conference is cached; the identity read deliberately is NOT** (T032 — 012,
+  // FR-1140, SC-1207, decision D-012-1 in `specs/012-launch-readiness/decisions.md`).
   //
-  // FR-215 requires the active conference's programme to be readable with no connection. You
-  // cannot read *the active conference's* programme without knowing which conference is active,
-  // and you cannot key a per-attendee cache without knowing who the attendee is. Caching the
-  // programme alone produced a screen stuck on "Loading your conference…" — the cache was
-  // perfectly warm and unreachable, which an end-to-end run found and no component test could.
+  // This block used to argue the opposite — *"identity and the active conference are cached
+  // too, and they have to be"* — and cached `getCurrent` under the scope's current value,
+  // which is `anonymous` before identity resolves. **That entry was the SC-1207 disclosure**:
+  // an offline cold start presenting no credential resolved the *previous* attendee from it,
+  // adopted their identifier as the cache scope, and went on to serve their programme, saved
+  // sessions and private notes. Offline, the device owner and a stranger holding the device
+  // are indistinguishable to this client (research R3), so the entry that made the owner's
+  // cold start work was the same entry that disclosed to the stranger. It is corrected rather
+  // than deleted, because the old sentence is the one a later change would cite to bring the
+  // cache back (FR-1140a).
   //
-  // `getCurrent` is cached under the scope's *current* value, which is `anonymous` on the first
-  // call of a page load — deliberately, because that is the only value available before
-  // identity resolves, and it is therefore also the value a later offline reload will look
-  // under. Sign-out purges it explicitly alongside the attendee's own prefix.
+  // `getCurrent` is a **declared** `passThrough` — declared, never omitted: an unnamed method
+  // falls into the decorator's write branch and purges the conference prefix, which is 008's
+  // `slots` defect. `no-cached-identity.test.ts` asserts no `reads` map ever names it again.
+  // The cost is the offline cold start itself — an installed PWA launch is a fresh document,
+  // so *"arrive with no signal, read the programme"* now lands on the built signed-out
+  // degraded state (`active-event.tsx`). Owner decision, 2026-08-16. FR-215 survives for every
+  // session whose identity resolved online — which is every session except the one a stranger
+  // could replay.
   // ───────────────────────────────────────────────────────────────────────────────────────
   const attendee = identity.watching(
     cached(
       new HttpAttendeeRepository(http),
       store,
       identity.scope,
-      { getCurrent: 'self' },
-      { freshness },
+      {},
+      { freshness, passThrough: ['getCurrent'] },
     ),
   )
 
-  // Wrapped by `watching` on the *outside*, so identity is recorded whether the answer came
-  // from the server or from the cache. Decorating the other way round would mean a cache hit
-  // never told anybody who the attendee was, and every per-attendee key would fall back to
-  // `anonymous` exactly when it mattered.
+  // Wrapped by `watching` on the *outside*, so identity is recorded whenever the server
+  // answers. *(Until 012 this comment defended the arrangement by saying a cache hit had to
+  // tell somebody who the attendee was — an argument FOR the SC-1207 defect, corrected rather
+  // than deleted: a cache hit that resolves an identity is exactly what an offline stranger
+  // must never get, and since T032 no cache hit can.)*
   const activeEvent = cached(
     new HttpActiveEventRepository(http),
     store,
@@ -233,7 +271,12 @@ export const createServices = (): PlatformServices => {
       // absent offline, and 005 does not reverse that: FR-215 names the *active* conference's
       // content and nothing else. Caching a cross-event read behind a per-event key is also the
       // one place the scoping rules would have to be bent.
-      events: new HttpEventsRepository(http),
+      //
+      // **Being uncached is exactly what qualifies it for FIX-3** — see
+      // `erasingWithdrawnConferences` below. A decorated read can answer from disk; this one
+      // either reaches the server or throws, so a returned array is a *live* answer and can be
+      // trusted to say which conferences the attendee still holds.
+      events: erasingWithdrawnConferences(new HttpEventsRepository(http), store, identity),
       activeEvent,
       catalog,
       commitments,
@@ -397,12 +440,27 @@ export const createServices = (): PlatformServices => {
  * who is signed in, and wrapping it here means the cache learns the identity at precisely the
  * moment it becomes true, with no component involved and nothing to remember.
  *
- * Until it resolves, the scope reads `anonymous` — a key nothing is ever written under while
- * signed out, because every cached read requires a session that would have answered
- * `getCurrent` first.
+ * Until it resolves, the scope reads `anonymous`. *(This paragraph used to add "a key nothing
+ * is ever written under while signed out" — written in the file that cached `getCurrent` under
+ * exactly that key, which is FR-1140a's named instance. Since T032 the identity read is
+ * `passThrough`, so the sentence is now true of identity; conference-scoped reads have always
+ * required a resolved session first.)*
+ *
+ * **And it is UN-observed on the same evidence** (T033 — 012, FR-1149): a `getCurrent` that the
+ * server answers with an authentication refusal resets the scope to `anonymous`. Before this, a
+ * session that merely *expired* left the scope resolved to the previous attendee — sign-out and
+ * deletion were the only paths that called `forget()` — so a second person signing in in the
+ * same document had their content written under the **first person's** cache prefix, where the
+ * first person's sign-out purge would never run. The classification is deliberately narrow:
+ * only `NotAuthenticatedError` and `SessionExpiredError` (the two the transport mints from
+ * `error.code`) un-resolve the scope. A network failure proves nothing about the session and
+ * must not de-scope an attendee whose tab merely lost signal.
  * ═════════════════════════════════════════════════════════════════════════════════════════
  */
-const attendeeIdentity = () => {
+export const attendeeIdentity = () => {
+  // Exported (like `erasingWithdrawnConferences`, and for its reason) only so FR-1149's
+  // scope-reset can be a real test: the un-resolve on an auth refusal is invisible to any
+  // online behavioural test, and `identity-scope-guards.test.ts` is nothing else's import.
   let attendeeId = 'anonymous'
 
   return {
@@ -437,12 +495,21 @@ const attendeeIdentity = () => {
       repository: PlatformServices['repositories']['attendee'],
     ): PlatformServices['repositories']['attendee'] => ({
       getCurrent: async () => {
-        // T012 (006) — no cast. `AttendeeRepository.getCurrent` is typed here now, so the
-        // identifier this reads is the one the interface promises rather than one recovered
-        // from `unknown` (FR-496).
-        const attendee = await repository.getCurrent()
-        if (attendee?.id) attendeeId = attendee.id
-        return attendee
+        try {
+          // T012 (006) — no cast. `AttendeeRepository.getCurrent` is typed here now, so the
+          // identifier this reads is the one the interface promises rather than one recovered
+          // from `unknown` (FR-496).
+          const attendee = await repository.getCurrent()
+          if (attendee?.id) attendeeId = attendee.id
+          return attendee
+        } catch (error) {
+          // T033 (012, FR-1149) — see the header. An auth refusal un-resolves the scope; any
+          // other failure leaves it alone.
+          if (error instanceof NotAuthenticatedError || error instanceof SessionExpiredError) {
+            attendeeId = 'anonymous'
+          }
+          throw error
+        }
       },
     }),
   }
@@ -463,19 +530,33 @@ const attendeeIdentity = () => {
  * copy of their data must not be what survives that.
  * ─────────────────────────────────────────────────────────────────────────────────────────
  */
-const purgingOnSignOut = (
+export const purgingOnSignOut = (
+  // Exported for the same one reason as `attendeeIdentity` above: T034's sign-in purge of the
+  // legacy `anonymous` prefix has no online-observable surface, and its test is the sole importer.
   auth: PlatformServices['auth'],
   store: LocalCache,
   identity: { current: () => string; forget: () => void },
 ): PlatformServices['auth'] => ({
-  signIn: (credentials) => auth.signIn(credentials),
+  signIn: async (credentials) => {
+    // ─────────────────────────────────────────────────────────────────────────────────────
+    // T034 (012, FR-1149) — **this purge is NOT a fix for SC-1207, and research R3 rejected it
+    // as one**: sign-in needs a connection, and SC-1207's scenario has nobody signing in. It
+    // exists only for FR-1149's cross-prefix write: whatever a pre-012 build left under
+    // `anonymous` — the previous attendee's cached identity, name and email — must not still
+    // be on disk when a different person establishes a session in the same document. Fired
+    // before the request, like sign-out's purge: the person has asked to become somebody, and
+    // the stale bytes must not be what survives a failed attempt.
+    // ─────────────────────────────────────────────────────────────────────────────────────
+    await store.purge(attendeePrefix('anonymous'))
+    return auth.signIn(credentials)
+  },
   signOut: async () => {
     const attendeeId = identity.current()
     try {
       await store.purge(attendeePrefix(attendeeId))
-      // Identity itself is cached before the attendee is known, so it lives under the
-      // `anonymous` prefix. Leaving it behind would keep the previous attendee's name and email
-      // on a device they have just signed out of.
+      // The `anonymous` prefix too — since T032 the identity read is `passThrough` and writes
+      // nothing here, but a device that last ran a pre-012 build still holds the previous
+      // attendee's name and email under it, and sign-out is where such bytes must die.
       await store.purge(attendeePrefix('anonymous'))
     } finally {
       identity.forget()
@@ -491,9 +572,11 @@ const purgingOnSignOut = (
  * ═════════════════════════════════════════════════════════════════════════════════════════
  * **THE SERVER-SIDE DELETE IS ONLY HALF OF "NO COPY IS KEPT".**
  *
- * `WebLocalCache` has no eviction: `write` puts an entry and only `purge` ever removes one. The
- * 24-hour lifetime stops a stale entry being *served*; it does not delete the bytes. So without
- * this, an attendee who deletes their account leaves their saved sessions, their **notes** —
+ * The 24-hour lifetime does not stand in for this, and **FIX-2 does not change that**. Since
+ * FIX-2 the decorator deletes an entry at the moment it reads one past its lifetime — but only
+ * an entry somebody *reads*, and a device whose account has been deleted renders signed-out and
+ * reads nothing at all. Its bytes are therefore never presented for expiry. So without this, an
+ * attendee who deletes their account leaves their saved sessions, their **notes** —
  * the product's first attendee-authored free text — and, under the `anonymous` prefix, their
  * name and email on the device, indefinitely. The confirmation dialog they read first says in
  * bold that no copy is kept and there is nothing to restore.
@@ -548,11 +631,156 @@ const purgingIdentity = (
       await identity.deleteAccount()
     } finally {
       await store.purge(attendeePrefix(attendeeId))
-      // Identity is cached before the attendee is known, so it lives under `anonymous` — the
-      // same reason sign-out clears both prefixes.
+      // The `anonymous` prefix too — no longer written by this build (T032 made the identity
+      // read `passThrough`), purged for the same pre-012 leftovers sign-out clears.
       await store.purge(attendeePrefix('anonymous'))
       scope.forget()
     }
+  },
+})
+
+/**
+ * FIX-3 — **a conference the attendee has left is erased on the next successful reading of the
+ * conferences they are registered for** (FIX-301–FIX-305, constitution v5.4.0 R1).
+ *
+ * ═════════════════════════════════════════════════════════════════════════════════════════
+ * **THE DECORATOR'S PURGE-ON-REFUSAL IS SOUND AND FREQUENTLY NEVER FIRES.**
+ *
+ * `cached` drops a conference the moment a read scoped to it is refused, and on the device that
+ * performed the withdrawal that is prompt and complete. On **any other device** the refused read
+ * is often never issued at all:
+ *
+ *   - `GET /workspace/active-event` answers an attendee registered for nothing with **204 — a
+ *     success, not a refusal.** Every conference-scoped read is gated behind that resolving to
+ *     `ready`, and no route carries an `:eventId` parameter, so **no destination holds a
+ *     remembered conference id it could fire with.** After a cold start the client never
+ *     addresses the withdrawn conference again: nothing is refused, so nothing is purged, and
+ *     the entries sit there until something reads them — which, on that device, nothing will.
+ *   - A tab already open at `ready` does purge eventually, when the next gated surface mounts or
+ *     retries. Nothing *forces* it: there is no poll, no focus refetch and no reconnect refetch
+ *     of the active event.
+ *
+ * `listRegistered()` is the one call in the client that learns the **authoritative** set, it is
+ * deliberately uncached, and it already runs on every online Home load. A conference missing
+ * from its answer is one the server will refuse.
+ * ═════════════════════════════════════════════════════════════════════════════════════════
+ *
+ * ─────────────────────────────────────────────────────────────────────────────────────────
+ * **IT IS HERE, AND HERE IS THE POINT RATHER THAN A DETAIL** (FIX-303).
+ *
+ * Putting it in `cached.ts` would give one repository's read the job of invalidating every other
+ * repository's cache — the objection that withdrew 009's FR-756a. Expressing it as a `reads` or
+ * `passThrough` member would be worse: it would make a cross-repository responsibility look like
+ * a per-repository classification, which is the shape 008's `slots` defect took.
+ *
+ * At the composition root it is a wire between two collaborators that already exist, exactly as
+ * `purgingOnSignOut`, `purgingIdentity` and `watchReachability` are. `EventsRepository` learns
+ * nothing; `LocalCache` learns nothing; no component can tell.
+ * ─────────────────────────────────────────────────────────────────────────────────────────
+ *
+ * ─────────────────────────────────────────────────────────────────────────────────────────
+ * **IT ACTS ONLY ON A SUCCESSFUL ONLINE READ, AND THE ASYMMETRY IS THE SAFETY PROPERTY**
+ * (FIX-302).
+ *
+ * A failed read throws before the erasure is reached, and there is no `catch` here on purpose.
+ * **An empty answer that failed is not an answer that the attendee is registered for nothing** —
+ * treating it as one would erase a working offline copy on every connectivity blip, which is
+ * FR-215 destroyed by the mechanism meant to protect it. Nothing needs to consult connectivity
+ * to establish this: this repository is undecorated, so it has no cache to answer from, and
+ * `HttpClient` refuses outright when connectivity reports offline. **A returned array is a live
+ * array.**
+ *
+ * The erasure runs **after** the answer is in hand and before it is handed on, so a caller
+ * cannot observe a half-erased device.
+ * ─────────────────────────────────────────────────────────────────────────────────────────
+ *
+ * ─────────────────────────────────────────────────────────────────────────────────────────
+ * **A STORE FAILURE SKIPS THE ERASURE AND THE READ SUCCEEDS ANYWAY** (review finding M3).
+ *
+ * This paragraph used to claim the opposite — *"a store failure fails the read rather than
+ * silently skipping the erasure, which is the direction that gets noticed"* — and **no store
+ * failure could fail the read**. `WebLocalCache.keys()` resolves `[]` on every failure path and
+ * `purge()` resolves on every failure path, so the sentence described behaviour that does not
+ * occur, in a change whose own FIX-304 exists to correct exactly that. It is corrected rather
+ * than deleted, because the claim it made was also the wrong *design*:
+ *
+ *   - `LocalCache`'s declared contract is that a store which cannot be read answers as an empty
+ *     one, on the ground that failing towards "there is nothing to delete" is the direction that
+ *     **cannot destroy a working offline copy**. A caller that turned those answers into a
+ *     rejection would be contradicting the interface one file over.
+ *   - The read this wraps is `listRegistered()`, and `EventSwitcher` renders it **in the shell,
+ *     on every destination**. Letting a storage fault — private browsing, a quota, a corrupt
+ *     database — reject that read would blank the conference switcher for a reason with nothing
+ *     to do with the network, in the one product whose offline behaviour is a stated feature.
+ *
+ * So the erasure is wrapped and its failure swallowed: the answer is never harmed by the store.
+ * What is lost is one opportunity to erase, and the next successful `listRegistered()` takes it
+ * — this read runs on every online Home load.
+ * ─────────────────────────────────────────────────────────────────────────────────────────
+ *
+ * **Delegates its one method explicitly rather than spreading**, for the reason stated at length
+ * in `attendeeIdentity().watching`: the wrapped object's methods live on a prototype, so a
+ * spread would drop them at runtime while the type still claimed otherwise.
+ *
+ * **Exported, unlike its three neighbours here, and only so that FIX-305 can be a real test.**
+ * The cold-start case it must cover — a stored conference, an answer omitting it, the bytes gone
+ * — cannot be reached through `createServices()`, which builds a real `HttpClient` and a real
+ * `WebLocalCache` that stores nothing outside a browser. Nothing but the test imports it.
+ */
+export const erasingWithdrawnConferences = (
+  events: PlatformServices['repositories']['events'],
+  store: LocalCache,
+  scope: { current: () => string },
+): PlatformServices['repositories']['events'] => ({
+  listRegistered: async () => {
+    // ─────────────────────────────────────────────────────────────────────────────────────
+    // **IDENTITY IS READ ON BOTH SIDES OF THE AWAIT, AND BOTH READINGS ARE NEEDED** (review
+    // finding M1).
+    //
+    // Reading it only *after* is what shipped, and it is stale by construction: the answer
+    // being erased against was requested by whoever was signed in when the request left. On a
+    // shared device — a phone lent at a conference, a kiosk — somebody can sign out and
+    // somebody else sign in while it is in flight, and **attendee A's registered list would
+    // then decide which of attendee B's conferences are erased.** The `anonymous` guard below
+    // does not cover it: that catches "not resolved yet", not "resolved to somebody else".
+    //
+    // Reading it only *before* would break the case FIX-3 exists for. On a cold start the scope
+    // still says `anonymous` when this read is dispatched and resolves while it is in flight —
+    // which is the normal path, not an edge, because `getCurrent()` and this call race on every
+    // load. Refusing to act on that would leave the cold-start device permanently un-erased.
+    //
+    // So: act when the identity is the same at both ends, and when it only *became* real; skip
+    // when it moved between two real identities, which is the one combination that would erase
+    // the wrong person's conferences.
+    // ─────────────────────────────────────────────────────────────────────────────────────
+    const requestedAs = scope.current()
+    const registered = await events.listRegistered()
+    const attendeeId = scope.current()
+
+    // Identity has not resolved yet, so there is no prefix to scope the erasure to and no
+    // conference-scoped entry could have been written under `anonymous` — every cached read
+    // needs a session, and a session would have answered `getCurrent` first. Erasing under a
+    // guessed identity is the one way this could reach another attendee's content.
+    if (attendeeId === 'anonymous') return registered
+    if (requestedAs !== 'anonymous' && requestedAs !== attendeeId) return registered
+
+    try {
+      const stillRegistered = new Set(registered.map((event) => event.id))
+      const held = heldConferences(attendeeId, await store.keys(attendeePrefix(attendeeId)))
+
+      for (const eventId of held) {
+        // The **whole** conference prefix, unlike FIX-2's single key: this conference is gone
+        // rather than aged, so its programme, tracks, saved set, notes and appointments all go
+        // together — the same thing a refusal does, arriving by the route that actually happens.
+        if (!stillRegistered.has(eventId)) await store.purge(conferencePrefix(attendeeId, eventId))
+      }
+    } catch {
+      // Swallowed deliberately — see the header. The store's own contract is to fail towards
+      // "nothing there"; a store that rejects instead must not be able to convert a successful
+      // network read into a rejection on a surface that renders everywhere.
+    }
+
+    return registered
   },
 })
 

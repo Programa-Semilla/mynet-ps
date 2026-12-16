@@ -7,6 +7,7 @@ coverage/
 # Playwright (FR-068). Reports and traces are CI artifacts, never committed.
 playwright-report/
 test-results/
+e2e-results/
 blob-report/
 .playwright/
 
@@ -25,7 +26,21 @@ pnpm-debug.log*
 Thumbs.db
 
 # spex: generated/local files (only constitution is committed)
-**/.claude/
+**/.claude/*
+!**/.claude/settings.json
+!**/.claude/rules/
+!**/.claude/skills/
+**/.claude/skills/*
+!**/.claude/skills/speckit-jira-plan/
+!**/.claude/skills/speckit-qa-roadmap-register/
+!**/.claude/skills/qa-blackbox/
+!**/.claude/skills/qa-watch-bugfix/
 **/.specify/**
 !**/.specify/memory/
 !**/.specify/memory/constitution.md
+!**/.specify/extensions/
+**/.specify/extensions/*
+!**/.specify/extensions/jira/
+!**/.specify/extensions/jira/**
+!**/.specify/extensions/qa/
+!**/.specify/extensions/qa/**

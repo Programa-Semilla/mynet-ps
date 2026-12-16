@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { getDb } from '../../src/db/client.js'
@@ -51,6 +51,38 @@ describe('active event derivation', () => {
         endsOn: sql`((now() AT TIME ZONE "events".timezone)::date + ${endOffset}::int)`,
       })
       .where(eq(events.name, name))
+  }
+
+  /**
+   * Gives two events **the same calendar dates**, `startOffset`/`endOffset` days from the first
+   * event's venue today.
+   *
+   * ─────────────────────────────────────────────────────────────────────────────────────────
+   * **Why the tie cases cannot use `moveEvent`.** `moveEvent` anchors each event on its *own*
+   * venue's today, and the seeded venues sit in different zones (`Europe/Madrid` is an hour ahead
+   * of `Europe/Lisbon`). For the hour before midnight in Lisbon, Madrid is already on the next
+   * day, so `moveEvent(…, 5, 7)` on both produced ranges a day apart — no tie at all — and the
+   * tie-break case failed for that hour every night (CI, 2026-12-08, 23:40 and 23:53 UTC). A tie is a
+   * statement about absolute dates, so it is written from one anchor.
+   * ─────────────────────────────────────────────────────────────────────────────────────────
+   */
+  const tieEvents = async (
+    names: readonly [string, string],
+    startOffset: number,
+    endOffset: number,
+  ): Promise<void> => {
+    const [anchor] = await getDb()
+      .select({ timezone: events.timezone })
+      .from(events)
+      .where(eq(events.name, names[0]))
+    if (!anchor) throw new Error(`Seed did not produce "${names[0]}".`)
+    await getDb()
+      .update(events)
+      .set({
+        startsOn: sql`((now() AT TIME ZONE ${anchor.timezone})::date + ${startOffset}::int)`,
+        endsOn: sql`((now() AT TIME ZONE ${anchor.timezone})::date + ${endOffset}::int)`,
+      })
+      .where(inArray(events.name, [...names]))
   }
 
   /** Ada's registrations only — the other seeded attendee's events must not influence hers. */
@@ -120,8 +152,7 @@ describe('active event derivation', () => {
   describe('the total order FR-103 requires', () => {
     it('is stable across repeated reads when two conferences tie exactly', async () => {
       // Identical ranges: the tier cannot separate them, so only the total order can.
-      await moveEvent('Product & Design Summit', 5, 7)
-      await moveEvent('Frontend Horizons', 5, 7)
+      await tieEvents(['Product & Design Summit', 'Frontend Horizons'], 5, 7)
 
       const reads = await Promise.all([
         resolveActiveEvent(adaId),
@@ -139,8 +170,7 @@ describe('active event derivation', () => {
     })
 
     it('breaks a tie on id, not on insertion order', async () => {
-      await moveEvent('Product & Design Summit', 5, 7)
-      await moveEvent('Frontend Horizons', 5, 7)
+      await tieEvents(['Product & Design Summit', 'Frontend Horizons'], 5, 7)
 
       const tied = await getDb()
         .select({ id: events.id, name: events.name })
@@ -151,6 +181,29 @@ describe('active event derivation', () => {
       const active = await resolveActiveEvent(adaId)
 
       expect(active?.name).toBe(lowestId?.name)
+    })
+    it('ties on dates even when the two venues are on different calendar days', async () => {
+      // Zones 25 hours apart are on different calendar days at every hour, so this case fails
+      // at any time of day if the tie is written per venue — not only in the hour before
+      // midnight, which is when the seeded Madrid/Lisbon pair used to expose it.
+      await getDb()
+        .update(events)
+        .set({ timezone: 'Pacific/Kiritimati' })
+        .where(eq(events.name, 'Product & Design Summit'))
+      await getDb()
+        .update(events)
+        .set({ timezone: 'Pacific/Pago_Pago' })
+        .where(eq(events.name, 'Frontend Horizons'))
+      await tieEvents(['Product & Design Summit', 'Frontend Horizons'], 5, 7)
+
+      const tied = await getDb()
+        .select({ id: events.id, name: events.name, startsOn: events.startsOn })
+        .from(events)
+        .where(inArray(events.name, ['Product & Design Summit', 'Frontend Horizons']))
+      expect(new Set(tied.map((row) => row.startsOn)).size).toBe(1)
+
+      const lowestId = [...tied].sort((a, b) => (a.id < b.id ? -1 : 1))[0]
+      expect((await resolveActiveEvent(adaId))?.name).toBe(lowestId?.name)
     })
   })
 

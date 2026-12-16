@@ -1,0 +1,59 @@
+# Refleja en Jira (proyecto RS) las etapas de un PR que no dependen de ninguna sesión: «In Review» al abrirlo y
+# «en-develop» al fusionarlo en develop (scripts/jira-sync.sh; las claves RS-n son las del TÍTULO del PR).
+# - Mejor esfuerzo y diminuto: un solo job de un paso útil, sin compilar nada, no forma parte de ci.yml (no se suma a
+#   sus trabajos pesados ni se cancela con ellos) y no puede bloquear una fusión (continue-on-error en el job y en cada
+#   paso; jira-sync.sh además advierte y sale 0 ante cualquier fallo de Jira).
+# - Se omite sin la variable JIRA_BASE_URL; sin JIRA_EMAIL o el secreto JIRA_API_TOKEN el script advierte y no hace nada
+#   (los secretos no se pueden evaluar en un `if`). Mismos nombres que el job `jira` de deploy.yml.
+# - El título del PR es dato no confiable: va por una variable de entorno y se reduce a claves RS-n con `jira-sync.sh keys`,
+#   nunca se interpola en el script. El script se toma de la rama base (develop), no del PR, porque corre con el token.
+# - En borrador no hace nada: «ready_for_review» lo dispara al sacarlo de borrador. `en-main` y `produccion` siguen en deploy.yml.
+name: Jira (PR)
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, closed]
+    branches: [develop]
+
+permissions:
+  contents: read
+
+# Un PR a la vez; no se cancela una escritura a medias.
+concurrency:
+  group: jira-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  jira:
+    name: Jira
+    if: >-
+      ${{ vars.JIRA_BASE_URL != '' && (
+        (github.event.action != 'closed' && !github.event.pull_request.draft) ||
+        (github.event.action == 'closed' && github.event.pull_request.merged == true)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    continue-on-error: true
+    env:
+      JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
+      JIRA_EMAIL: ${{ vars.JIRA_EMAIL }}
+      JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      PR_ACTION: ${{ github.event.action }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          sparse-checkout: scripts/jira-sync.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Etapa del PR
+        continue-on-error: true
+        run: |
+          mapfile -t keys < <(printf '%s' "$PR_TITLE" | bash scripts/jira-sync.sh keys -)
+          if [ "${#keys[@]}" -eq 0 ]; then echo "El título del PR no lleva claves RS-n: nada que reflejar"; exit 0; fi
+          if [ "$PR_ACTION" = closed ]; then
+            bash scripts/jira-sync.sh stage en-develop "${keys[@]}" --comment "Fusionado en develop: ${PR_URL}"
+          else
+            bash scripts/jira-sync.sh stage in-review "${keys[@]}" --comment "PR abierto hacia develop: ${PR_URL}"
+          fi

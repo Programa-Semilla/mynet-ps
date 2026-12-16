@@ -1,0 +1,38 @@
+schema_version: "1.0"
+
+extension:
+  id: qa
+  name: "Black-Box QA Roadmap Registration and First Pass"
+  version: "1.2.0"
+  description: "Registers every finished feature in qa/execution-roadmap.md as a 'Not started' row, dispatches its first Black-Box pass to a fresh agent and mirrors its defects as Jira bugs in project RS (scripts/qa-jira-bug.sh; constitution XIX), so no shipped feature skips QA. Hand-authored for this project (ported from bds-ps) — not an installed spec-kit package (no .registry entry)."
+  author: mynet-ps
+  repository: local
+  license: n/a
+
+requires:
+  speckit_version: ">=0.2.0"
+  tools:
+    - name: git
+      required: true
+    - name: gh
+      required: true
+    - name: jq
+      required: true
+    - name: curl
+      required: true
+
+provides:
+  commands:
+    - name: speckit.qa.roadmap-register
+      file: commands/speckit.qa.roadmap-register.md
+      description: "Add a 'Not started' row to qa/execution-roadmap.md for the feature that just finished (via a qa/ branch and a PR), then dispatch its first Black-Box pass (skip only with --no-qa-pass) and mirror its defects as Jira bugs"
+
+hooks:
+  after_finish:
+    command: speckit.qa.roadmap-register
+    optional: false
+    description: "Register the just-shipped feature in the Black-Box QA backlog and dispatch its first pass"
+
+tags:
+  - "qa"
+  - "black-box"
