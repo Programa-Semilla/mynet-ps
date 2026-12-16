@@ -112,6 +112,27 @@ run 'develop: the QA gate is not consulted' 0 open false develop "$green"
 if grep -q '^qa-gate' "$work/develop: the QA gate is not consulted/calls"; then echo "FAIL develop consulted the QA gate"; fails=$((fails + 1)); else echo "ok   develop: no QA gate call"; fi
 rm -f "$work/scripts/qa-release-gate.sh"; unset QA_GATE_CODE_FILE
 
+# A release into main also needs the nightly gate (constitution VII.10, scripts/ci-nightly-gate.sh; its own test covers
+# the rule). A stub sits next to the script copy for these cases.
+cat > "$work/scripts/ci-nightly-gate.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "nightly-gate $* repo=$GITHUB_REPOSITORY" >> "$FIX/calls"
+if [ "$(cat "$NIGHTLY_GATE_CODE_FILE")" != 0 ]; then echo "ci-nightly-gate: the last nightly (run 9) is red"; exit 1; fi
+STUB
+export NIGHTLY_GATE_CODE_FILE="$work/nightly-gate-code"
+echo 0 > "$NIGHTLY_GATE_CODE_FILE"
+run 'main: nightly gate passes: merges' 0 open false main "$green"
+expect_merged 'main: nightly gate passes: merges'
+if grep -q "^nightly-gate $head repo=o/r$" "$work/main: nightly gate passes: merges/calls"; then echo "ok   main: the nightly gate is asked about the head"; else echo "FAIL main: nightly gate call"; fails=$((fails + 1)); fi
+echo 1 > "$NIGHTLY_GATE_CODE_FILE"
+run 'main: red nightly blocks the release even with ci-ok green' 1 open false main "$green"
+expect_not_merged 'main: red nightly blocks the release even with ci-ok green'
+if grep -q 'is red' "$work/main: red nightly blocks the release even with ci-ok green/out"; then echo "ok   main: the nightly reason is shown"; else echo "FAIL main: nightly reason not shown"; fails=$((fails + 1)); fi
+run 'main: dry-run also stops on a red nightly' 1 open false main "$green" --dry-run
+run 'develop: the nightly gate is not consulted' 0 open false develop "$green"
+if grep -q '^nightly-gate' "$work/develop: the nightly gate is not consulted/calls"; then echo "FAIL develop consulted the nightly gate"; fails=$((fails + 1)); else echo "ok   develop: no nightly gate call"; fi
+rm -f "$work/scripts/ci-nightly-gate.sh"; unset NIGHTLY_GATE_CODE_FILE
+
 run 'ci-ok red' 1 open false develop "$(checks "$(cr ci-ok completed failure $t1)")"
 expect_not_merged 'ci-ok red'
 run 'ci-ok cancelled' 1 open false develop "$(checks "$(cr ci-ok completed cancelled $t1)")"

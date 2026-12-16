@@ -194,8 +194,10 @@ real API from leaking into every component.
   `scripts/ci-*` scripts); the push to `develop` runs the areas changed since the last green `develop` run,
   integration and accessibility included, and no end-to-end; the push to `main` (a release) runs
   everything, end-to-end included, and the production deploy depends on it; the nightly — a manual run of
-  `develop` that the scheduled run dispatches, so it uses `develop`'s own workflow — tests `develop`
-  in full, end-to-end included, unless `develop` has not changed since the last green nightly; a manual run may ask for everything or for end-to-end. The aggregate verdict (`verify` on
+  `develop` that the scheduled run dispatches (once a day: a second cron dispatches only when no
+  nightly exists that day), so it uses `develop`'s own workflow — tests, Monday to Saturday, only the
+  areas changed since the last nightly when that one was green (nothing when `develop` has not moved,
+  everything after a red one), and on Sunday (UTC) everything; its end-to-end job follows its area; a manual run may ask for everything or for end-to-end. The aggregate verdict (`verify` on
   pull requests, `verify-push` otherwise) accepts a skipped job only where that table justifies it.
   A path no rule of the classifier knows runs every check. **Reuse of an identical tree**: a later
   push to a pull request runs only what changed since that pull request's last green `verify`; the
@@ -206,9 +208,11 @@ real API from leaking into every component.
   always runs end-to-end. Any doubt in deciding a reuse runs the checks; a change to the CI workflow
   or its scripts reclassifies a pull request in full.
 - **VII.10** **A release needs a green end-to-end run.** A release (`develop` → `main`) MUST NOT
-  merge unless the last nightly — or a manual run with end-to-end — is green on a commit that
-  contains everything being released. A red nightly files a Jira bug per failing test
-  (`scripts/ci-nightly-jira.sh`) and MUST be fixed before the next release.
+  merge while the last nightly that reached a verdict is red, nor unless a green nightly — or a green
+  manual run whose end-to-end job succeeded — ran on a commit that contains everything being released.
+  `scripts/pr-merge.sh` enforces both right before merging (`scripts/ci-nightly-gate.sh`). A red
+  nightly files a Jira bug per failing test (`scripts/ci-nightly-jira.sh`) and MUST be fixed, and a
+  nightly be green again, before the next release.
 
 ### VIII. Attendee Data Is Personal Data
 
@@ -612,4 +616,4 @@ Complexity Tracking with the simpler alternative and why it was rejected, or the
   - `CLAUDE.md` — runtime guidance for AI-assisted sessions. It MUST stay consistent with this
     document and MUST NOT carry plans, session tasks, progress updates or invented requirements.
 
-**Version**: 8.0.0 | **Ratified**: 2026-08-04 | **Last Amended**: 2026-12-14
+**Version**: 8.1.0 | **Ratified**: 2026-08-04 | **Last Amended**: 2026-12-16

@@ -43,7 +43,7 @@ expect 'scripts/local: every app job' "$APP" scripts/local/instance.mjs
 expect '.githooks: scripts and lint' 'lint scripts' .githooks/pre-push
 expect 'other workflows: scripts and lint' 'lint scripts' .github/workflows/jira-pr.yml
 expect 'verify.yml: everything, and pipeline' "$ALL pipeline" .github/workflows/verify.yml
-expect 'CI scripts: scripts, lint and pipeline' 'lint scripts pipeline' scripts/ci-verdict.sh scripts/lib/ci-ok-runs.sh
+expect 'CI scripts: scripts, lint and pipeline' 'lint scripts pipeline' scripts/ci-verdict.sh scripts/lib/ci-ok-runs.sh scripts/lib/ci-nightly-runs.sh
 expect 'near miss: scripts/cix.sh and a ci- test are not CI scripts' 'lint scripts' scripts/cix.sh scripts/tests/ci-verdict.test.sh
 expect 'near miss: another workflow is not pipeline' 'lint scripts' .github/workflows/jira-pr.yml
 expect 'skills and settings the script tests read: scripts and lint' 'lint scripts' .claude/skills/qa-watch-bugfix/scripts/poll-bugfix-pr.sh .claude/settings.json

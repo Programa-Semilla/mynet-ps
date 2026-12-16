@@ -17,6 +17,21 @@ Everything else the document had accumulated is preserved here **verbatim**:
 
 ## Part 0 — Amendments since 6.0.0 (newest first)
 
+### 8.1.0 — 2026-12-16 — scoped nightly, full suite on Sundays, a red nightly blocks the release
+
+MINOR: VII.9 and VII.10 refined, nothing removed (Danny, 2026-12-15: the nightly tests only what
+changed since it last ran, the full end-to-end runs on Sundays, and a red nightly blocks releases).
+Ported from bds-ps #1161–#1165. Monday to Saturday the nightly runs only the areas changed since the
+last nightly that reached a verdict, when it was green (`scripts/ci-areas.sh`; nothing when `develop`
+has not moved; everything after a red one, or when no usable base exists); on Sunday (UTC) it runs
+everything and never skips. Its end-to-end job now follows the `e2e` area instead of always running
+(`scripts/ci-verdict.sh`). VII.10 is now enforced: `scripts/pr-merge.sh` runs
+`scripts/ci-nightly-gate.sh` before merging into `main` (the last nightly with a verdict is not red, and
+a green nightly or manual end-to-end run contains the release head). The schedule moved to 08:23 UTC with
+a backup cron at 10:47 that dispatches only when no nightly exists that day
+(`scripts/ci-nightly-dup.sh`); the three share `scripts/lib/ci-nightly-runs.sh`. Nightly Jira bugs now
+carry the required Product Version and no priority (RS createmeta, 2026-12-16).
+
 ### 8.0.0 — 2026-12-14 — checks run by changed area and by event; end-to-end leaves the merge path
 
 MAJOR: VII.1 redefined incompatibly (G.3). Until 7.1.0 every check ran on every pull request and again

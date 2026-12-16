@@ -19,7 +19,7 @@
 #   REF           github.ref (refs/heads/main decides the release push)
 #   E2E_INPUT     workflow_dispatch input `e2e`: true|false|empty (empty = false)
 #   NIGHTLY       workflow_dispatch input `nightly`: true only on a workflow_dispatch of develop (else exit 2); the
-#                 nightly runs end-to-end (empty = false)
+#                 nightly runs end-to-end when its `e2e` area is true, whatever E2E_INPUT says (empty = false)
 #   SKIP          true when the nightly found develop unchanged since its last green run: nothing but `changes` is
 #                 expected; valid only with NIGHTLY=true (else exit 2) (empty = false)
 #   REUSED        false|pr|develop (empty = false): output `reused` of `changes`, the reuse decision of this run.
@@ -36,7 +36,7 @@
 #   fast lane     typecheck lint test-unit test-component contract build test-scripts: when their area is touched, on
 #                 every event, unless REUSED (pr or develop) says a green run already checked this exact tree.
 #   integration, accessibility: their area, never on a pull_request, nor on a release reusing develop (REUSED=develop).
-#   e2e           not by area: on the nightly, on a push to main (the release, gates deploy-prod), on a manual run with
+#   e2e           on the nightly by its area (scoped Monday to Saturday, everything on Sunday); otherwise not by area: on a push to main (the release, gates deploy-prod), on a manual run with
 #                 e2e=true, and on a pull_request that changes the CI definition (pipeline=true), so a broken e2e job
 #                 is seen before main. Never on a push to develop.
 #   migrations    its area (fast lane: not under reuse), or whenever integration, accessibility or e2e run (they `need` it: a skipped migrations
@@ -83,7 +83,10 @@ reuse_from="${REUSE_FROM:-}"
 fast_ok() { [ "$reused" = false ]; }                                  # the fast lane, unless reused
 slow_ok() { [ "$event" != pull_request ] && [ "$reused" != develop ]; } # integration, accessibility
 e2e_event() {
-  [ "$nightly" = true ] || { [ "$event" = push ] && [ "$ref" = refs/heads/main ]; } ||
+  # The nightly runs e2e by area: its areas are already scoped (scripts/ci-areas.sh: Monday to Saturday what changed since
+  # the last green nightly, Sunday everything). Its dispatch also passes e2e=true, which must not make it unconditional.
+  if [ "$nightly" = true ]; then [ "$e2e" = true ]; return; fi
+  { [ "$event" = push ] && [ "$ref" = refs/heads/main ]; } ||
     { [ "$event" = workflow_dispatch ] && [ "$e2e_input" = true ]; } ||
     { [ "$event" = pull_request ] && [ "$pipeline" = true ]; }
 }

@@ -9,7 +9,7 @@
 # Checks: 1 the PR is open, not a draft, base develop or main; 2 the head SHA is read once (H); 3 a check-run named
 # exactly `ci-ok` of H, from the `CI` run of event pull_request of THIS PR (a workflow_dispatch run does not count), is
 # completed and success (latest completed wins; a tie needs every tied run green);
-# 4 scripts/pr-review-gate.sh <pr> --request passes (for a PR into main, scripts/qa-release-gate.sh --open-prs-only also passes right before merging), then ci-ok is re-read (a re-run during the wait may turn it red or
+# 4 scripts/pr-review-gate.sh <pr> --request passes (for a PR into main, scripts/qa-release-gate.sh --open-prs-only and scripts/ci-nightly-gate.sh also pass right before merging), then ci-ok is re-read (a re-run during the wait may turn it red or
 # pending; exit 1), then state, draft, base and head are re-read (changed base or head: exit 4; closed or draft: exit 3); 5 `gh pr merge --squash --match-head-commit H`
 # (`--merge` when the base is main: a squash would break the ancestry develop → main).
 # Exit: 0 merged (or dry-run would merge); 1 ci-ok absent, pending or red; 2 Codex review does not pass;
@@ -103,6 +103,14 @@ read -r state2 draft2 base2 head2 <<<"$info2"
 if [ "$base" = main ] && [ -f "$here/qa-release-gate.sh" ]; then
   rc=0; out="$(GH_REPO="$repo" bash "$here/qa-release-gate.sh" --open-prs-only 2>&1)" || rc=$?
   if [ "$rc" != 0 ]; then printf '%s\n' "$out" >&2; log "the QA gate sees open QA work: not merged."; exit 1; fi
+fi
+
+# 4e: a release into main also needs the nightly (constitution VII.10, scripts/ci-nightly-gate.sh): the last nightly is
+# not red, and a green nightly or manual end-to-end run contains the head. Read live: a nightly may end after the CI.
+if [ "$base" = main ] && [ -f "$here/ci-nightly-gate.sh" ]; then
+  rc=0; out="$(GITHUB_REPOSITORY="$repo" bash "$here/ci-nightly-gate.sh" "$H" 2>&1)" || rc=$?
+  printf '%s\n' "$out" >&2
+  if [ "$rc" != 0 ]; then log "the nightly gate does not pass (exit $rc): not merged."; exit 1; fi
 fi
 
 if $dry; then log "dry-run: #$pr would be merged at ${H:0:7}."; exit 0; fi

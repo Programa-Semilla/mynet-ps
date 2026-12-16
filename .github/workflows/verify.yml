@@ -30,11 +30,15 @@ name: verify
 #     the same tree and no later run with it went red (reuse); e2e always runs.
 #   - pull_request that changes the CI definition (verify.yml, scripts/ci-*.sh): also e2e, so a
 #     broken e2e job is seen on the PR and not first on main.
-#   - the nightly (08:00 UTC = 02:00 Costa Rica): the `schedule` run does nothing but dispatch this
-#     workflow on develop (`nightly=true`, `e2e=true`), so the nightly runs develop's own workflow
-#     and scripts. Everything, e2e included, unless develop has not changed since the last green
-#     nightly. A red nightly files Jira bugs (scripts/ci-nightly-jira.sh). `schedule` runs from the
-#     DEFAULT branch (main), so it starts firing only once this file is released to main.
+#   - the nightly (08:23 UTC = 02:23 Costa Rica, backup cron 10:47 UTC): the `schedule` run does
+#     nothing but dispatch this workflow on develop (`nightly=true`, `e2e=true`), so the nightly runs
+#     develop's own workflow and scripts; the first cron that finds no nightly today dispatches it
+#     (scripts/ci-nightly-dup.sh). Monday to Saturday it runs only the areas changed since the last
+#     nightly, when that one was green (nothing when develop has not moved; everything after a red
+#     one); Sunday (UTC) it runs everything (scripts/ci-areas.sh). e2e follows its area on the
+#     nightly (scripts/ci-verdict.sh). A red nightly files Jira bugs (scripts/ci-nightly-jira.sh)
+#     and blocks the next release (scripts/ci-nightly-gate.sh in scripts/pr-merge.sh, VII.10).
+#     `schedule` runs from the DEFAULT branch (main), so a change to it fires only once released.
 #   - workflow_dispatch: `motivo` (shown in the run name), `completo` (everything), `e2e`,
 #     `nightly` (used by the scheduled dispatch).
 #
@@ -83,12 +87,15 @@ on:
     branches: [develop, main]
   push:
     branches: [develop, main]
-  # The nightly (constitution 8.0.0): 08:00 UTC = 02:00 in Costa Rica. GitHub runs `schedule`
+  # The nightly (constitution 8.1.0): 08:23 UTC = 02:23 in Costa Rica. GitHub runs `schedule`
   # only from the default branch (main) with github.sha = main's tip, so the scheduled run only
   # dispatches this workflow on develop (job `nightly`); every check job skips on `schedule`.
-  # Scheduled runs may be delayed or dropped under load (docs/record/ci-external-facts.md).
+  # Scheduled runs may be delayed or dropped under load (docs/record/ci-external-facts.md F26):
+  # minute 23, not 0 (bds-ps saw its 08:00 run dropped), and a backup cron 2 h 24 min later that
+  # dispatches only when no nightly exists today (scripts/ci-nightly-dup.sh).
   schedule:
-    - cron: '0 8 * * *'
+    - cron: '23 8 * * *'
+    - cron: '47 10 * * *'
   workflow_dispatch:
     inputs:
       motivo:
@@ -106,7 +113,7 @@ on:
         type: boolean
         default: false
       nightly:
-        description: 'The nightly (set by the scheduled dispatch): skip if develop is unchanged since the last green nightly; file Jira bugs when red'
+        description: 'The nightly (set by the scheduled dispatch, or by hand): Mon-Sat only what changed since the last green nightly, Sunday everything; file Jira bugs when red'
         required: false
         type: boolean
         default: false
@@ -160,20 +167,33 @@ jobs:
   # workflow with develop's code. `workflow_dispatch` created with GITHUB_TOKEN does start a run
   # (an exception to the no-recursive-runs rule; docs/record/ci-external-facts.md), and needs
   # `actions: write`.
+  # Two crons aim at the same night: the first one that finds no nightly today (scripts/ci-nightly-dup.sh,
+  # a nightly run by hand included) dispatches; the other does nothing.
   nightly:
     name: nightly
     runs-on: ubuntu-latest
     if: github.event_name == 'schedule'
     timeout-minutes: 5
     permissions:
+      contents: read
       actions: write
     steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
       - name: dispatch the nightly on develop
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >-
-          gh workflow run verify.yml --repo "$GITHUB_REPOSITORY" --ref develop
-          -f motivo=nightly -f e2e=true -f nightly=true
+        run: |
+          set -euo pipefail
+          dup="$(bash scripts/ci-nightly-dup.sh)"
+          if grep -qx 'dup=true' <<<"$dup"; then
+            echo "::notice title=Nightly::already dispatched today (run $(sed -n 's/^dup_of=//p' <<<"$dup")): this cron stands down."
+            exit 0
+          fi
+          gh workflow run verify.yml --repo "$GITHUB_REPOSITORY" --ref develop \
+            -f motivo=nightly -f e2e=true -f nightly=true
 
   # ── Areas and plan (constitution 8.0.0) ────────────────────────────────────────────────
   #
@@ -289,25 +309,12 @@ jobs:
           set -euo pipefail
           bash scripts/ci-verdict.sh --plan | tee -a "$GITHUB_OUTPUT"
           if [ "$SKIP" = true ]; then
-            echo "::notice title=Nightly::develop ${TESTED} already passed the last green nightly: nothing to run."
+            echo "::notice title=Nightly::develop ${TESTED} already passed the last nightly, green: nothing to run."
           fi
           if [ -n "$TESTED" ]; then echo "Tested commit (develop): \`${TESTED}\`" >> "$GITHUB_STEP_SUMMARY"; fi
           if [ "$REUSED" != false ]; then
             echo "::notice title=Reuse::same tree as ${REUSE_FROM}: the checks it passed are skipped (reused=${REUSED})."
           fi
-      # The develop commit this nightly tests, as an artifact name: the next nightly reads it from
-      # the last GREEN nightly run to skip when develop has not moved (scripts/ci-areas.sh).
-      - name: record the nightly's develop commit
-        if: github.event_name == 'workflow_dispatch' && inputs.nightly
-        run: echo "${{ steps.areas.outputs.tested }}" > nightly-develop.txt
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch' && inputs.nightly
-        with:
-          name: nightly-develop-${{ steps.areas.outputs.tested }}
-          path: nightly-develop.txt
-          retention-days: 30
-          # A re-run attempt is the same run: without overwrite the second upload of the name fails.
-          overwrite: true
 
   # ═════════════════════════════════════════════════════════════════════════════════════════
   # T008 (013) — **`apps/admin` is covered by the five gates below WITHOUT a job of its own,

@@ -97,8 +97,10 @@ grep -q 'statusCategory%20%21%3D%20Done' "$work/calls" && grep -q 'labels%20%3D%
   ok 'search: open RS bugs labelled e2e-nightly and mynet, every page once, no fuzzy text search' || ko "jql: $(cat "$work/calls")"
 body="$(grep -l '"fields"' "$work"/body-* | head -1)"
 jq -e '.fields.customfield_10044.value == "MyNet" and .fields.issuetype.id == "10010" and .fields.project.key == "RS"
-  and .fields.priority.name == "High" and (.fields.labels | index("e2e-nightly")) and (.fields.labels | index("mynet"))' "$body" >/dev/null &&
-  ok 'bug fields: RS, Bug 10010, Product MyNet, High, labels' || ko "fields: $(cat "$body")"
+  and (.fields | has("priority") | not) and .fields.customfield_10045 == "develop+abc123"
+  and (.fields.labels | index("e2e-nightly")) and (.fields.labels | index("mynet"))' "$body" >/dev/null &&
+  ok 'bug fields: RS, Bug 10010, Product MyNet, Product Version develop+<sha7> (required), no priority (not on the screen), labels' ||
+  ko "fields: $(cat "$body")"
 ! grep -rq 'secret-token' "$work/calls" "$work"/body-* <<<"$out" && ! grep -q 'secret-token' <<<"$out" && ok 'the token is never printed nor sent in a body' || ko 'token leaked'
 
 # --- a backslash in a title: the dedupe compares the raw summary (no awk -v / @tsv escape processing) ---

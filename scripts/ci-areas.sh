@@ -8,7 +8,8 @@
 #   inputs: true|false|empty), GITHUB_REPOSITORY, and GH_TOKEN for `gh api` (the job needs `actions: read`).
 # Prints the ci-changes.sh lines, then:
 #   base=<sha>|all       what the diff was taken from (`all`: no diff, every area)
-#   skip=true|false      true only on a nightly whose develop commit equals the last green nightly's: nothing runs
+#   skip=true|false      true only on a weekday nightly whose develop commit is the last nightly's, and that one was
+#                        green: nothing runs
 #   tested=<sha>         the commit this run tests, every job checks it out; the nightly pins github.sha (so its
 #                        artifact `nightly-develop-<sha>` names exactly what ran); empty = the event's own commit
 #   reused=false|pr|develop  the reuse decision (scripts/ci-verdict.sh REUSED): `pr` on a push to develop whose merged PR
@@ -31,14 +32,18 @@
 #                       green develop verify-push run had this tree and no later run with it went red (the fast lane,
 #                       integration and accessibility are then skipped; e2e always runs). Any doubt: reused=false.
 #   the nightly         a workflow_dispatch on develop with nightly=true (the `schedule` run only dispatches it, so the
-#                       nightly runs develop's own workflow and scripts). Every area, unless the newest successful
-#                       nightly (event workflow_dispatch, branch develop, run name «verify (nightly, develop)») carries
-#                       the artifact `nightly-develop-<this sha>` (exact name): then skip=true. A nightly off develop
-#                       runs every area and never skips (scripts/ci-verdict.sh rejects it).
+#                       nightly runs develop's own workflow and scripts). Sunday (UTC; CI_WEEKDAY overrides `date -u +%u`
+#                       for the tests): every area, never a skip. Monday to Saturday: scoped to what changed since the
+#                       last nightly, read from scripts/lib/ci-nightly-runs.sh (the newest nightly that reached a verdict):
+#                       when it was green on this very commit, skip=true; when it was green on an ancestor, only the areas
+#                       changed since that commit; when it was red, none exists, it is not an ancestor or the API fails,
+#                       every area. A nightly off develop runs every area and never skips (scripts/ci-verdict.sh rejects it).
 #   workflow_dispatch   completo=true -> every area. On develop: as a push to develop. On main: every area. On another
 #                       branch: since its merge base with origin/develop (fetch-depth 0); none -> every area.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib/ci-nightly-runs.sh
+. "$here/lib/ci-nightly-runs.sh"
 event="${EVENT:?EVENT is required}" ref="${REF:-}" sha="${SHA:-}" completo="${COMPLETO:-false}" nightly="${NIGHTLY:-false}"
 repo="${GITHUB_REPOSITORY:-}"
 [ -n "$sha" ] || sha="$(git rev-parse HEAD)"
@@ -124,21 +129,24 @@ case "$event" in
     esac ;;
   workflow_dispatch)
     if [ "$nightly" = true ]; then
-      tested="$sha" prev="" g=""
+      tested="$sha" last=""
+      weekday="${CI_WEEKDAY:-$(date -u +%u)}"
       if [ "$ref" != refs/heads/develop ]; then everything "a nightly off develop (${ref}) never skips"
+      elif [ "$weekday" = 7 ]; then everything "Sunday nightly: the full suite"
+      elif ! last="$(ci_nightly_last_verdict "$repo")"; then everything "could not read the previous nightlies"
+      elif [ -z "$last" ]; then everything "no previous nightly reached a verdict"
       else
-        if g="$(last_green workflow_dispatch develop 'verify (nightly, develop)')" && [ -n "$g" ]; then
-          if names="$(gh api "repos/$repo/actions/runs/${g%% *}/artifacts?per_page=100" --jq '.artifacts[]?.name')"; then
-            prev="$(grep -xE 'nightly-develop-[0-9a-f]{40}' <<<"$names" | head -1 | sed 's/^nightly-develop-//')" || true
-          fi
-        fi
-        if [ -n "$prev" ] && [ "$prev" = "$tested" ]; then
-          echo "ci-areas: develop ${tested} already passed the nightly (run ${g%% *}): nothing to run" >&2
+        read -r lid lconc lsha <<<"$last"
+        if [ "$lconc" != success ]; then everything "the last nightly (run ${lid}) was red"
+        elif [ "$lsha" = "$tested" ]; then
+          echo "ci-areas: develop ${tested} already passed the nightly (run ${lid}): nothing to run" >&2
           skip=true
           bash "$here/ci-changes.sh" </dev/null
           echo "base=$tested"
-        else
-          everything "nightly of develop ${tested} (last green nightly: ${prev:-none})"
+        elif usable "$lsha" "$tested"; then
+          echo "ci-areas: scoped nightly: since the last green nightly ${lsha} (run ${lid})" >&2
+          diff_from "$lsha" "$tested"
+        else everything "the last green nightly's commit «${lsha}» is not an ancestor of ${tested}"
         fi
       fi
     elif [ "$completo" = true ]; then everything "manual run, completo=true"
