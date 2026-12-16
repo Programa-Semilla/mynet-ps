@@ -12,13 +12,15 @@
 #   ci_nightly_last_verdict <owner/repo>  «<id> <success|failure> <head_sha>» of the newest COMPLETED nightly that reached
 #                                         a verdict (success or failure; skipped and others are passed over); nothing
 #                                         when there is none.
-# Both return non-zero on an API error or a malformed answer. The window is the newest 100 dispatch runs of develop.
+# Both return non-zero on an API error or a malformed answer. Every page of develop's dispatch runs is read.
 CI_NIGHTLY_TITLE='verify (nightly, develop)'
 ci_nightly_runs() {
   local out
-  out="$(gh api "repos/$1/actions/workflows/verify.yml/runs?branch=develop&event=workflow_dispatch&per_page=100")" || return 1
-  # The query filters are re-applied: the query string is not trusted.
-  jq -c --arg t "$CI_NIGHTLY_TITLE" '[.workflow_runs[]? | select(.event == "workflow_dispatch" and .head_branch == "develop"
+  # Every page (--paginate): only dispatch runs of develop are listed (about one a day), and a window cut at 100 could
+  # hide a red nightly behind newer manual runs and let the release gate pass (Codex review).
+  out="$(gh api --paginate "repos/$1/actions/workflows/verify.yml/runs?branch=develop&event=workflow_dispatch&per_page=100")" || return 1
+  # The query filters are re-applied: the query string is not trusted. The pages are concatenated JSON objects.
+  jq -sc --arg t "$CI_NIGHTLY_TITLE" '[.[].workflow_runs[]? | select(.event == "workflow_dispatch" and .head_branch == "develop"
       and .display_title == $t and .conclusion != "cancelled")] | sort_by(-.id)' <<<"$out"
 }
 ci_nightly_last_verdict() {

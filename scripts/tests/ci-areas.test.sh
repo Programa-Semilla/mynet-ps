@@ -18,6 +18,7 @@ cat > "$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "gh $*" >> "$FIX/calls"
 [ ! -f "$FIX/fail" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+a=(); for x in "$@"; do [ "$x" = --paginate ] || a+=("$x"); done; set -- "${a[@]}" # --paginate: pages are concatenated
 case "$2" in
   *"/actions/workflows/verify.yml/runs?branch=develop&event=push"*) cat "$FIX/develop-runs.json" ;;
   *"/actions/workflows/verify.yml/runs?branch=develop&event=workflow_dispatch"*) cat "$FIX/nightly-runs.json" ;;

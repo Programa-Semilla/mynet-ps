@@ -16,9 +16,10 @@ cat > "$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 [ ! -f "$FIX/fail" ] || { echo "gh: HTTP 502" >&2; exit 1; }
 out() { if [ "${4:-}" = --jq ]; then jq -r "$5" "$1"; else cat "$1"; fi; } # <file> <gh args…>
+a=(); for x in "$@"; do [ "$x" = --paginate ] || a+=("$x"); done; set -- "${a[@]}" # --paginate: pages are concatenated
 case "$2" in
   *"/actions/workflows/verify.yml/runs?"*"status=success"*) out "$FIX/manual.json" "$@" ;;
-  *"/actions/workflows/verify.yml/runs?"*) out "$FIX/nightly.json" "$@" ;;
+  *"/actions/workflows/verify.yml/runs?"*) out "$FIX/nightly.json" "$@"; [ ! -f "$FIX/nightly-page2.json" ] || cat "$FIX/nightly-page2.json" ;;
   *"/compare/"*) s="${2##*...}"; if [ -f "$FIX/compare-$s" ]; then cat "$FIX/compare-$s"; else echo behind; fi ;;
   *"/actions/runs/"*"/jobs"*) id="$(sed -E 's#.*/actions/runs/([0-9]+)/jobs.*#\1#' <<<"$2")"; out "$FIX/jobs-$id.json" "$@" ;;
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
@@ -66,6 +67,10 @@ eq 'near miss: green manual run whose test-e2e was skipped: blocked' "$(gate)" 1
 runs manual.json "12:$B:success:verify (manual) pre-release:completed:feature"
 jobs 12 success
 eq 'near miss: a manual run on another branch: blocked' "$(gate)" 1
+runs nightly.json "$(for i in $(seq 100 199); do printf '%s:%s:success:verify (manual) x\n' "$i" "$B"; done)"
+runs nightly-page2.json "5:$B:failure:$NT"
+eq 'a red nightly on the second page (behind 100 manual runs) still blocks' "$(gate)" 1
+rm "$FIX/nightly-page2.json"
 runs nightly.json
 runs manual.json
 eq 'no nightly and no manual run: blocked' "$(gate)" 1
