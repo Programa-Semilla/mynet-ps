@@ -14,6 +14,7 @@ mkdir -p "$work/bin"
 cat > "$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 [ ! -f "$FIX/fail" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+args=(); for a in "$@"; do [ "$a" = --paginate ] || args+=("$a"); done; set -- "${args[@]}"
 case "$2" in
   *"/workflows/deploy-gcp.yml/runs"*) f="$FIX/runs.json" ;;
   *"/actions/runs/"*"/jobs"*) id="$(sed -E 's#.*/actions/runs/([0-9]+)/jobs.*#\1#' <<<"$2")"; f="$FIX/jobs-$id.json" ;;
@@ -42,6 +43,9 @@ eq 'the newest live deploy whose Jira sync succeeded (this run, maintenance=on, 
   "$(bash "$script" 9 2>/dev/null)" "s4"
 jobs 7 success
 eq 'a newer one that succeeded wins' "$(bash "$script" 9 2>/dev/null)" "s7"
+args=("9|s9|$OFF"); for i in $(seq 100 75); do args+=("$i|s$i|$OFF"); jobs "$i" failure; done; args+=("50|s50|$OFF"); jobs 50 success
+runs "${args[@]}"
+eq 'past 25 unsynced deploys: still the real synced base (no cap)' "$(bash "$script" 9 2>/dev/null)" "s50"
 runs "9|s9|$OFF" "7|$g3|$OFF" "6|$g2|$OFF"
 jobs 7 failure; jobs 6 none
 eq 'live deploys but none synced: the first parent of the oldest one' "$(bash "$script" 9 2>/dev/null)" "$g1"
