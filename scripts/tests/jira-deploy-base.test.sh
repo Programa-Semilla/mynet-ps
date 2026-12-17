@@ -23,6 +23,9 @@ jq -r "$4" "$f"
 STUB
 chmod +x "$work/bin/gh"
 export FIX="$work" PATH="$work/bin:$PATH" GITHUB_REPOSITORY=o/r
+cd "$work"; git init -q -b main repo; cd repo; git config user.email t@x.test; git config user.name t
+for i in 1 2 3; do echo "$i" > f; git add f; git commit -qm "c$i"; done
+g1="$(git rev-parse HEAD~2)" g2="$(git rev-parse HEAD~1)" g3="$(git rev-parse HEAD)"
 OFF='Deploy (GCP) maintenance=off'
 runs() { # <id|sha|title>…
   printf '%s\n' "$@" | jq -Rn '{workflow_runs: [inputs | select(length > 0) | split("|") | {id: (.[0] | tonumber), head_sha: .[1],
@@ -39,6 +42,11 @@ eq 'the newest live deploy whose Jira sync succeeded (this run, maintenance=on, 
   "$(bash "$script" 9 2>/dev/null)" "s4"
 jobs 7 success
 eq 'a newer one that succeeded wins' "$(bash "$script" 9 2>/dev/null)" "s7"
+runs "9|s9|$OFF" "7|$g3|$OFF" "6|$g2|$OFF"
+jobs 7 failure; jobs 6 none
+eq 'live deploys but none synced: the first parent of the oldest one' "$(bash "$script" 9 2>/dev/null)" "$g1"
+runs "9|s9|$OFF" "6|0123456789abcdef0123456789abcdef01234567|$OFF"
+eq '… whose commit is unknown here: nothing, exit 3' "$(bash "$script" 9 2>/dev/null; echo "rc=$?")" "rc=3"
 runs "9|s9|$OFF"
 eq 'only this run: nothing' "$(bash "$script" 9 2>/dev/null)" ""
 touch "$FIX/fail"
