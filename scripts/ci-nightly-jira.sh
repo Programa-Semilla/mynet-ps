@@ -5,6 +5,12 @@
 # Ported from bds-ps scripts/ci-nightly-jira.sh, reading Playwright's JSON report instead of TRX.
 #
 #   scripts/ci-nightly-jira.sh <results dir> <run url> <sha> [<failed jobs>] [--dry-run]
+#   scripts/ci-nightly-jira.sh --missing <detail> <run url> <sha> [--dry-run]
+#
+#   --missing      the watchdog (scripts/ci-nightly-watchdog.sh, .github/workflows/nightly-watchdog.yml on a develop
+#                  push): no nightly finished in the allowed window. One Bug «E2E nocturno: no corrió en las últimas
+#                  horas», deduplicated like the others (a nightly that stays missing gets a comment per develop push,
+#                  not a new bug); <detail> says when the last one finished and <run url> is the run that noticed.
 #
 #   <results dir>  the run's `*-results` artifacts (test-e2e and test-accessibility upload e2e-results/results.json, the
 #                  json reporter of playwright.config.ts). Every *.json under it is read. A test is failing when its
@@ -35,10 +41,15 @@ VERSION_FIELD="customfield_10045"
 LABEL="e2e-nightly"
 REPO_LABEL="mynet"
 
-dry=false args=()
+dry=false missing=false args=()
 for a in "$@"; do
-  case "$a" in --dry-run) dry=true ;; *) args+=("$a") ;; esac
+  case "$a" in --dry-run) dry=true ;; --missing) missing=true ;; *) args+=("$a") ;; esac
 done
+if $missing; then
+  [ "${#args[@]}" -ge 3 ] || { echo "usage: ci-nightly-jira.sh --missing <detail> <run url> <sha> [--dry-run]" >&2; exit 2; }
+  # No reports to read: an empty results dir, and the detail stands where the failed jobs go.
+  args=("$(mktemp -d)" "${args[1]}" "${args[2]}" "${args[0]}")
+fi
 [ "${#args[@]}" -ge 3 ] || { echo "usage: ci-nightly-jira.sh <results dir> <run url> <sha> [<failed jobs>] [--dry-run]" >&2; exit 2; }
 dir="${args[0]}" run_url="${args[1]}" sha="${args[2]}" failed_jobs="${args[3]:-}"
 max="${NIGHTLY_JIRA_MAX:-10}"
@@ -62,7 +73,9 @@ mapfile -t failing < <(failing_tests | sort -u | awk -F'\t' '{ if ($1 in p) p[$1
   END { for (i = 1; i <= n; i++) print o[i] "\t" p[o[i]] }')
 
 plan=() # «summary<TAB>tests, \n-escaped»
-if [ "${#failing[@]}" -eq 0 ]; then
+if $missing; then
+  plan+=("E2E nocturno: no corrió en las últimas horas"$'\t'"")
+elif [ "${#failing[@]}" -eq 0 ]; then
   plan+=("E2E nocturno: el run de develop falló sin pruebas E2E fallidas"$'\t'"")
 elif [ "${#failing[@]}" -gt "$max" ]; then
   plan+=("E2E nocturno: ${#failing[@]} pruebas fallan (entorno o fallo masivo)"$'\t'"$(printf '%s\\n' "${failing[@]/$'\t'/ — }")")
@@ -79,18 +92,19 @@ else
 fi
 
 description() { # <tests \n-escaped> -> ADF JSON
-  jq -nc --arg run "$run_url" --arg sha "$sha" --arg jobs "$failed_jobs" --arg tests "$1" '
+  jq -nc --arg run "$run_url" --arg sha "$sha" --arg jobs "$failed_jobs" --arg tests "$1" --argjson missing "$missing" '
     def para($t): {type: "paragraph", content: [{type: "text", text: $t}]};
     def items($xs): {type: "bulletList", content: [$xs[] | {type: "listItem", content: [para(.)]}]};
     ($tests | gsub("\\\\n"; "\n") | split("\n") | map(select(length > 0))) as $ts
     | ($jobs | split("\n") | map(select(length > 0))) as $js
     | {type: "doc", version: 1, content: ([
-        para("La corrida nocturna completa de develop está roja (job verify-push de .github/workflows/verify.yml)."),
+        (if $missing then para("Ningún nocturno de develop terminó en la ventana permitida (scripts/ci-nightly-watchdog.sh): el schedule de GitHub y su respaldo no produjeron un run. Correrlo a mano: gh workflow run verify.yml --ref develop -f motivo=nightly -f e2e=true -f nightly=true")
+         else para("La corrida nocturna de develop está roja (job verify-push de .github/workflows/verify.yml).") end),
         {type: "paragraph", content: [{type: "text", text: "Run: "}, {type: "text", text: $run, marks: [{type: "link", attrs: {href: $run}}]}]},
         para("Commit de develop: " + $sha)]
       + (if ($ts | length) > 0 then [para("Pruebas que fallan (también tras el reintento; navegadores):"), items($ts)] else [] end)
-      + (if ($js | length) > 0 then [para("Jobs rojos:"), items($js)] else [] end)
-      + [para("Arreglar la prueba o el producto antes de la próxima release a main: un nocturno rojo la bloquea (constitución VII.10, scripts/ci-nightly-gate.sh).")])}'
+      + (if $missing then [para($jobs)] else (if ($js | length) > 0 then [para("Jobs rojos:"), items($js)] else [] end) end)
+      + (if $missing then [] else [para("Arreglar la prueba o el producto antes de la próxima release a main: un nocturno rojo la bloquea (constitución VII.10, scripts/ci-nightly-gate.sh).")] end))}'
 }
 
 if $dry; then
@@ -138,8 +152,8 @@ for p in "${plan[@]}"; do
   IFS=$'\t' read -r summary tests <<<"$p"
   key="$(jq -rs --arg s "$summary" 'map(select(.summary == $s)) | .[0].key // empty' "$tmp/open.jsonl")"
   if [ -n "$key" ]; then
-    jq -nc --arg run "$run_url" --arg sha "$sha" '{body: {type: "doc", version: 1, content: [{type: "paragraph", content: [
-      {type: "text", text: "Sigue fallando en el nocturno (commit \($sha)): "}, {type: "text", text: $run, marks: [{type: "link", attrs: {href: $run}}]}]}]}}' > "$tmp/comment.json"
+    jq -nc --arg run "$run_url" --arg sha "$sha" --argjson missing "$missing" '{body: {type: "doc", version: 1, content: [{type: "paragraph", content: [
+      {type: "text", text: (if $missing then "Sigue sin correr el nocturno (visto en el commit \($sha)): " else "Sigue fallando en el nocturno (commit \($sha)): " end)}, {type: "text", text: $run, marks: [{type: "link", attrs: {href: $run}}]}]}]}}' > "$tmp/comment.json"
     jira POST "/rest/api/3/issue/${key}/comment" "$tmp/comment.json"
     [ "$http_code" = 201 ] || { echo "ci-nightly-jira: no se pudo comentar ${key} (HTTP $http_code): $(jira_error)" >&2; exit 1; }
     echo "comentado ${key} ${summary}"

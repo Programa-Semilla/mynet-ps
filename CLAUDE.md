@@ -90,12 +90,14 @@ docs/record/       frozen history
   (`scripts/ci-pr-areas.sh`, `ci-reuse-pr.sh`, `ci-reuse-develop.sh`; e2e on `main` never reuses). Before a release to `main`, the
   last nightly must not be red, and a green nightly — or `gh workflow run verify.yml --ref develop -f motivo="…" -f e2e=true`
   (a nightly by hand adds `-f nightly=true`) — must contain the release; `pr-merge.sh` enforces it
-  (`scripts/ci-nightly-gate.sh`). A red nightly files Jira bugs (label `e2e-nightly`) and is fixed first. A check that starts reading a non-code file needs a rule in `scripts/ci-changes.sh`; GitHub
+  (`scripts/ci-nightly-gate.sh`). A red nightly files Jira bugs (label `e2e-nightly`) and is fixed first. The workflow `nightly-watchdog`
+  (`scripts/ci-nightly-watchdog.sh`) goes red on every PR and develop push when no nightly finished in 30 h, and
+  files a Jira bug on the push; run the nightly by hand then. A check that starts reading a non-code file needs a rule in `scripts/ci-changes.sh`; GitHub
   semantics relied on are in `docs/record/ci-external-facts.md`.
 - **Jira** (constitution W.10; project RS, shared with the other Programa Semilla products; this one is Product
   «MyNet»): `/speckit-jira-plan` (the `after_tasks` hook) creates the epic, stories and phase
   subtasks and writes their keys into `spec.md`/`tasks.md`; `scripts/jira-sync.sh stage …` moves them
-  through the delivery stages; PR titles carry the RS keys they deliver. Procedure and credentials:
+  through the delivery stages (the GCP deploy moves its keys to `en-main` and `produccion`); PR titles carry the RS keys they deliver. Procedure and credentials:
   `docs/runbooks/jira-delivery.md`. After a spec-kit/spex refresh run
   `bash scripts/register-project-hooks.sh`.
 - **Black-box QA** (constitution W.9): `qa/` holds the methodology (`qa/CLAUDE.md`), the target (`qa/config/target.yml`),

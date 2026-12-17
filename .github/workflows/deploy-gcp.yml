@@ -4,6 +4,8 @@
 # Workload Identity Federation (deploy/gcp/bootstrap.sh prints the three secrets), so no
 # service-account key exists anywhere.
 name: Deploy (GCP)
+# The maintenance choice is in the name: the Jira job reads it to find the last LIVE deploy.
+run-name: Deploy (GCP) maintenance=${{ inputs.maintenance }}
 
 on:
   workflow_dispatch:
@@ -44,3 +46,50 @@ jobs:
           PROJECT: ${{ secrets.GCP_PROJECT_ID }}
           APP_DOMAIN: ${{ vars.APP_DOMAIN }}
         run: ./deploy/gcp/deploy.sh --maintenance "${{ inputs.maintenance }}"
+
+  # Jira (constitution W.10): the RS keys of what main gained since the last live production deploy move to «en-main»
+  # and, when this deploy serves the app (maintenance off), to «produccion» with the Fix Version «MyNet <date>»
+  # (scripts/jira-sync.sh). deploy.sh ends with its smoke check, so a green `deploy` is a deploy that answered.
+  # The range starts at the head of the previous successful run named «… maintenance=off»
+  # (scripts/jira-deploy-range.sh; none or unusable: only what this release merged). Best effort: a Jira failure
+  # never fails or reverts the deploy.
+  jira:
+    name: Jira
+    needs: deploy
+    if: ${{ needs.deploy.result == 'success' && vars.JIRA_BASE_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
+      JIRA_EMAIL: ${{ vars.JIRA_EMAIL }}
+      JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+      MAINTENANCE: ${{ inputs.maintenance }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: range since the last live deploy
+        run: |
+          set -uo pipefail
+          prev="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-gcp.yml/runs?branch=main&status=success&per_page=100" \
+            --jq "[.workflow_runs[] | select(.id != ${GITHUB_RUN_ID} and .conclusion == \"success\" and .display_title == \"Deploy (GCP) maintenance=off\")] | sort_by(-.id) | .[0].head_sha // \"\"")" || prev=""
+          range="$(bash scripts/jira-deploy-range.sh "$prev")"
+          echo "previous live deploy: ${prev:-none}; range: ${range:-nothing new}"
+          echo "JIRA_RANGE=$range" >> "$GITHUB_ENV"
+      - name: en main
+        if: env.JIRA_RANGE != ''
+        timeout-minutes: 5
+        run: |
+          bash scripts/jira-sync.sh stage en-main --range "$JIRA_RANGE" --comment "En main y desplegado en GCP. Despliegue: ${RUN_URL}"
+      - name: en producción
+        if: env.JIRA_RANGE != '' && env.MAINTENANCE == 'off'
+        timeout-minutes: 5
+        run: |
+          bash scripts/jira-sync.sh stage produccion --range "$JIRA_RANGE" --comment "Desplegado en producción. Ejecución: ${RUN_URL}"

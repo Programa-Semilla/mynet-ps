@@ -20,13 +20,13 @@ cabecera de `scripts/jira-plan.sh`.
 
 Las etapas avanzan con `scripts/jira-sync.sh stage <etapa> RS-n…` (solo hacia delante, con rollup a historia y épica):
 
-| Etapa                   | Cuándo                                         | Quién                                                                                                                    |
-| ----------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `in-progress`           | empieza la rama o la fase                      | el agente de fase, a mano (`tasks.md` «## Jira»)                                                                         |
-| `in-review`             | se abre el PR hacia `develop` (no en borrador) | `.github/workflows/jira-pr.yml`                                                                                          |
-| `en-develop`            | se fusiona en `develop`                        | `.github/workflows/jira-pr.yml`                                                                                          |
-| `qa-ok`                 | la fila de QA de la funcionalidad queda Done   | la sesión que cierra la fila (`/speckit-qa-roadmap-register` Step 8, `/qa-watch-bugfix`)                                 |
-| `en-main`, `produccion` | merge a `main` y despliegue con humo correcto  | manual por ahora: `jira-sync.sh stage en-main`, `produccion` (el despliegue de MyNet, `verify.yml`, aún no llama a Jira) |
+| Etapa                   | Cuándo                                           | Quién                                                                                                                                                   |
+| ----------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `in-progress`           | empieza la rama o la fase                        | el agente de fase, a mano (`tasks.md` «## Jira»)                                                                                                        |
+| `in-review`             | se abre el PR hacia `develop` (no en borrador)   | `.github/workflows/jira-pr.yml`                                                                                                                         |
+| `en-develop`            | se fusiona en `develop`                          | `.github/workflows/jira-pr.yml`                                                                                                                         |
+| `qa-ok`                 | la fila de QA de la funcionalidad queda Done     | la sesión que cierra la fila (`/speckit-qa-roadmap-register` Step 8, `/qa-watch-bugfix`)                                                                |
+| `en-main`, `produccion` | despliegue a producción en GCP con humo correcto | `.github/workflows/deploy-gcp.yml`, job `jira` (desde el último despliegue vivo: `scripts/jira-deploy-range.sh`; `produccion` solo con maintenance=off) |
 
 `jira-pr.yml` toma las claves del **título** del PR: sin `RS-n` en el título no hay reflejo. Un PR de una fase lleva las
 claves de la fase y de su historia; el squash las propaga a `develop` y `main`, y de ahí se toman al desplegar.
