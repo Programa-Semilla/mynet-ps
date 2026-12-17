@@ -195,6 +195,11 @@ check "incidencia inexistente: advierte y sale 0" '[ "$code" = 0 ] && grep -q "R
 reset; issue RS-1 "To Do"; touch "$STUB_DIR/http500-RS-1"
 run stage in-progress RS-1 --no-rollup
 check "Jira 500: advierte y sale 0" '[ "$code" = 0 ] && grep -q "HTTP 500" <<< "$err"'
+check "Jira 500 sin --strict: el código de salida real es 0" '[ "$("$script" stage in-progress RS-1 --no-rollup > /dev/null 2>&1; echo $?)" = 0 ]'
+check "Jira 500 con --strict: sale 1" '[ "$("$script" stage in-progress RS-1 --no-rollup --strict > /dev/null 2>&1; echo $?)" = 1 ]'
+rm "$STUB_DIR/http500-RS-1"
+check "--strict sin avisos: sale 0" '[ "$("$script" stage in-progress RS-1 --no-rollup --strict > /dev/null 2>&1; echo $?)" = 0 ]'
+check "--strict sin credenciales: sale 1" '[ "$(env -u JIRA_BASE_URL JIRA_SYNC_ENV_FILE=/nonexistent "$script" stage in-progress RS-1 --strict > /dev/null 2>&1; echo $?)" = 1 ]'
 
 reset; issue RS-1 "To Do"; touch "$STUB_DIR/offline"
 run stage in-progress RS-1 --no-rollup

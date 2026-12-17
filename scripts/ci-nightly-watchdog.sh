@@ -21,8 +21,10 @@ doubt() { echo "::warning title=Nightly watchdog::$1: could not check the nightl
 [ -n "$repo" ] || doubt "GITHUB_REPOSITORY is empty"
 [[ "$max_h" =~ ^[0-9]+$ ]] || doubt "NIGHTLY_MAX_AGE_H «$max_h» is not a number"
 runs="$(ci_nightly_runs "$repo" 2>/dev/null)" || doubt "the runs API failed"
-last="$(jq -r '[.[] | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure"))][0]
-  | if . == null then "never" else (.updated_at // "?") end' <<<"$runs" 2>/dev/null)" || doubt "unreadable answer"
+# The most recently FINISHED one (max updated_at), not the newest id: a re-run of an older nightly keeps its id
+# (Codex review). ISO-8601 UTC strings sort as times.
+last="$(jq -r '[.[] | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure"))
+  | .updated_at // ""] | max // "never" | if . == "" then "?" else . end' <<<"$runs" 2>/dev/null)" || doubt "unreadable answer"
 if [ "$last" = never ]; then echo "stale=true"; echo "last=never"; exit 0; fi
 t="$(date -u -d "$last" +%s 2>/dev/null)" || doubt "unreadable date «$last»"
 if [ $((now - t)) -gt $((max_h * 3600)) ]; then echo "stale=true"; else echo "stale=false"; fi

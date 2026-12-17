@@ -36,6 +36,8 @@ eq '30 h and 1 s: stale' "$(wd)" "stale=true last=2026-12-16T05:59:59Z "
 runs "4|2026-12-15T08:00:00Z|success|$NT" "6|2026-12-17T08:30:00Z|cancelled|$NT" "7|2026-12-17T09:00:00Z|null|$NT|in_progress" \
   "8|2026-12-17T09:00:00Z|success|verify (manual): x" "9|2026-12-17T09:00:00Z|skipped|$NT"
 eq 'only cancelled, in-progress, manual and skipped runs are recent: stale' "$(wd)" "stale=true last=2026-12-15T08:00:00Z "
+runs "9|2026-12-14T08:00:00Z|success|$NT" "3|2026-12-17T07:00:00Z|success|$NT"
+eq 'an older nightly re-run recently (lower id, newer finish): fresh' "$(wd)" "stale=false last=2026-12-17T07:00:00Z "
 runs
 eq 'no nightly ever: stale' "$(wd)" "stale=true last=never "
 touch "$FIX/fail"

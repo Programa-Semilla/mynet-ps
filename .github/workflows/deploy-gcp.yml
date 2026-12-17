@@ -50,9 +50,11 @@ jobs:
   # Jira (constitution W.10): the RS keys of what main gained since the last live production deploy move to «en-main»
   # and, when this deploy serves the app (maintenance off), to «produccion» with the Fix Version «MyNet <date>»
   # (scripts/jira-sync.sh). deploy.sh ends with its smoke check, so a green `deploy` is a deploy that answered.
-  # The range starts at the head of the previous successful run named «… maintenance=off»
-  # (scripts/jira-deploy-range.sh; none or unusable: only what this release merged). Best effort: a Jira failure
-  # never fails or reverts the deploy.
+  # The range starts at the last live deploy whose sync completed (scripts/jira-deploy-base.sh: its step
+  # «en producción» succeeded; the steps run jira-sync.sh --strict, so a Jira warning fails them and the keys come
+  # again next time) — scripts/jira-deploy-range.sh; none or unusable: only what this release merged. Best effort:
+  # the job is continue-on-error, so a Jira failure never fails or reverts the deploy. Step names are read by
+  # scripts/jira-deploy-base.sh: rename them together.
   jira:
     name: Jira
     needs: deploy
@@ -78,8 +80,7 @@ jobs:
       - name: range since the last live deploy
         run: |
           set -uo pipefail
-          prev="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-gcp.yml/runs?branch=main&status=success&per_page=100" \
-            --jq "[.workflow_runs[] | select(.id != ${GITHUB_RUN_ID} and .conclusion == \"success\" and .display_title == \"Deploy (GCP) maintenance=off\")] | sort_by(-.id) | .[0].head_sha // \"\"")" || prev=""
+          prev="$(bash scripts/jira-deploy-base.sh "$GITHUB_RUN_ID")"
           range="$(bash scripts/jira-deploy-range.sh "$prev")"
           echo "previous live deploy: ${prev:-none}; range: ${range:-nothing new}"
           echo "JIRA_RANGE=$range" >> "$GITHUB_ENV"
@@ -87,9 +88,9 @@ jobs:
         if: env.JIRA_RANGE != ''
         timeout-minutes: 5
         run: |
-          bash scripts/jira-sync.sh stage en-main --range "$JIRA_RANGE" --comment "En main y desplegado en GCP. Despliegue: ${RUN_URL}"
+          bash scripts/jira-sync.sh stage en-main --strict --range "$JIRA_RANGE" --comment "En main y desplegado en GCP. Despliegue: ${RUN_URL}"
       - name: en producción
         if: env.JIRA_RANGE != '' && env.MAINTENANCE == 'off'
         timeout-minutes: 5
         run: |
-          bash scripts/jira-sync.sh stage produccion --range "$JIRA_RANGE" --comment "Desplegado en producción. Ejecución: ${RUN_URL}"
+          bash scripts/jira-sync.sh stage produccion --strict --range "$JIRA_RANGE" --comment "Desplegado en producción. Ejecución: ${RUN_URL}"

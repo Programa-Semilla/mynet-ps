@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Prints the commit of the last production deploy whose Jira sync COMPLETED, the base of scripts/jira-deploy-range.sh in
+# job `jira` of .github/workflows/deploy-gcp.yml: the newest successful run of deploy-gcp.yml on main named
+# «Deploy (GCP) maintenance=off» (not this run) whose job «Jira» has its step «en producción» concluded success (the step
+# runs jira-sync.sh --strict, so any Jira warning fails it). A deploy whose sync failed, was skipped (nothing new) or
+# never ran is passed over, so its keys come again with the next deploy (Codex review).
+#   scripts/jira-deploy-base.sh <this run id>   (GITHUB_REPOSITORY, gh with actions: read; prints a sha or nothing)
+# Looks at the newest 20 candidate runs. Any API error prints nothing (the range then falls back to what this release
+# merged) and a ::warning::. Exit code is always 0.
+set -uo pipefail
+self="${1:-0}"
+repo="${GITHUB_REPOSITORY:-}"
+none() { echo "::warning title=Jira::$1: syncing only what this release merged." >&2; exit 0; }
+[ -n "$repo" ] || none "GITHUB_REPOSITORY is empty"
+[[ "$self" =~ ^[0-9]+$ ]] || none "run id «$self» is not a number"
+runs="$(gh api "repos/$repo/actions/workflows/deploy-gcp.yml/runs?branch=main&status=success&per_page=100" \
+  --jq "[.workflow_runs[] | select(.id != $self and .conclusion == \"success\" and .head_branch == \"main\"
+    and .display_title == \"Deploy (GCP) maintenance=off\")] | sort_by(-.id) | .[:20][] | \"\(.id) \(.head_sha)\"")" ||
+  none "cannot list the previous deploys"
+while read -r id sha; do
+  [ -n "${id:-}" ] || continue
+  step="$(gh api "repos/$repo/actions/runs/$id/jobs?per_page=100" \
+    --jq '[.jobs[]? | select(.name == "Jira") | .steps[]? | select(.name == "en producción") | .conclusion][0] // ""')" ||
+    none "cannot read the jobs of run $id"
+  if [ "$step" = success ]; then echo "$sha"; exit 0; fi
+done <<<"$runs"
+exit 0

@@ -2,7 +2,7 @@
 # Refleja en Jira (proyecto RS, programasemilla.atlassian.net) en qué etapa de entrega está el trabajo.
 #
 #   scripts/jira-sync.sh stage <etapa> <RS-n>... [--range <rango git>] [--comment <texto>] [--version <nombre>]
-#                        [--no-rollup] [--dry-run]
+#                        [--no-rollup] [--dry-run] [--strict]
 #   scripts/jira-sync.sh keys <rango git | ->      # claves RS-n citadas en los mensajes del rango (o en stdin)
 #
 # Etapas (solo avanzan, nunca retroceden; Closed no se toca):
@@ -21,6 +21,9 @@
 # Mejor esfuerzo: un fallo de Jira o credenciales ausentes advierten por stderr y salen con 0 (nunca bloquean un
 # despliegue ni una sesión). Solo los argumentos inválidos salen con 2.
 # --dry-run lee Jira pero no escribe: imprime «SE HARÍA …» por cada escritura.
+# --strict: sale con 1 si hubo cualquier aviso (sin credenciales, una lectura o escritura fallida, una transición que no
+# existe). Sin él, todo aviso sale con 0 (mejor esfuerzo). El job `jira` de deploy-gcp.yml lo usa para saber si un
+# despliegue quedó reflejado y puede servir de base al siguiente (scripts/jira-deploy-range.sh).
 # Credenciales: variables JIRA_BASE_URL, JIRA_EMAIL y JIRA_API_TOKEN, o el archivo ${JIRA_SYNC_ENV_FILE:-~/.config/
 # jira-programasemilla.env} (modo 600, nunca en el repositorio). El token nunca se imprime.
 set -uo pipefail
@@ -29,7 +32,10 @@ PROJECT_KEY="RS"
 VERSION_PREFIX="MyNet"
 ENV_FILE="${JIRA_SYNC_ENV_FILE:-${QA_JIRA_ENV_FILE:-$HOME/.config/jira-programasemilla.env}}"
 
-warn() { printf 'jira-sync: %s\n' "$*" >&2; }
+warned=0 strict=0
+warn() { printf 'jira-sync: %s\n' "$*" >&2; warned=1; }
+# Every exit after the options are read goes through here: --strict turns any warning into exit 1.
+finish() { if [ "$strict" = 1 ] && [ "$warned" = 1 ]; then exit 1; fi; exit 0; }
 usage() { sed -n '3,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 die() { warn "$*"; exit 2; }
 
@@ -77,6 +83,7 @@ while [ $# -gt 0 ]; do
     --version) [ $# -ge 2 ] || usage; version="$2"; shift 2 ;;
     --no-rollup) rollup=0; shift ;;
     --dry-run) dry_run=1; shift ;;
+    --strict) strict=1; shift ;;
     RS-[0-9]*) [[ "$1" =~ ^RS-[0-9]+$ ]] || die "clave inválida: $1"; keys+=("$1"); shift ;;
     *) usage ;;
   esac
@@ -94,9 +101,9 @@ if [ -z "${JIRA_BASE_URL:-}" ] || [ -z "${JIRA_EMAIL:-}" ] || [ -z "${JIRA_API_T
 fi
 if [ -z "${JIRA_BASE_URL:-}" ] || [ -z "${JIRA_EMAIL:-}" ] || [ -z "${JIRA_API_TOKEN:-}" ]; then
   warn "sin credenciales de Jira (JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN o $ENV_FILE): se omite"
-  exit 0
+  finish
 fi
-for tool in curl jq; do command -v "$tool" > /dev/null 2>&1 || { warn "falta $tool: se omite"; exit 0; }; done
+for tool in curl jq; do command -v "$tool" > /dev/null 2>&1 || { warn "falta $tool: se omite"; finish; }; done
 base_url="${JIRA_BASE_URL%/}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -252,4 +259,4 @@ if [ "$rollup" = 1 ]; then
     if [ -n "$S_PARENT" ] && [[ " ${queue[*]-} " != *" $S_PARENT "* ]]; then queue+=("$S_PARENT"); fi
   done
 fi
-exit 0
+finish
