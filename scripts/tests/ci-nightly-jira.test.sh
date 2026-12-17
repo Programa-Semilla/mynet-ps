@@ -46,6 +46,13 @@ out="$(bash "$script" "$work/empty" https://example.test/run/2 abc 'test-integra
 out="$(bash "$script" "$work/missing" u s '' --dry-run)"
 [ "$(jq -r .summary <<<"$out")" = 'E2E nocturno: el run de develop falló sin pruebas E2E fallidas' ] && ok 'missing results dir: the fallback bug' || ko "missing: $out"
 
+out="$(bash "$script" --missing 'Último nocturno terminado: nunca.' https://example.test/run/9 abc --dry-run)"
+[ "$(wc -l <<<"$out")" = 1 ] && [ "$(jq -r .summary <<<"$out")" = 'E2E nocturno: no corrió en las últimas horas' ] &&
+  grep -q 'Último nocturno terminado: nunca.' <<<"$out" && grep -q 'nightly=true' <<<"$out" && ! grep -q 'Jobs rojos' <<<"$out" &&
+  ok '--missing (watchdog): one bug with the detail and the command to run it by hand' || ko "missing: $out"
+out="$(bash "$script" --missing only-detail 2>&1)" && rc=0 || rc=$?
+[ "$rc" = 2 ] && ok '--missing without run url and sha: usage (exit 2)' || ko "missing usage: rc=$rc"
+
 out="$(NIGHTLY_JIRA_MAX=2 bash "$script" "$work/r" u s '' --dry-run 2>/dev/null)"
 [ "$(wc -l <<<"$out")" = 1 ] && jq -r .summary <<<"$out" | grep -q '^E2E nocturno: 3 pruebas fallan' && ok 'over the cap: one aggregated bug' || ko "cap: $out"
 

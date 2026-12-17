@@ -4,6 +4,8 @@
 # Workload Identity Federation (deploy/gcp/bootstrap.sh prints the three secrets), so no
 # service-account key exists anywhere.
 name: Deploy (GCP)
+# The maintenance choice is in the name: the Jira job reads it to find the last LIVE deploy.
+run-name: Deploy (GCP) maintenance=${{ inputs.maintenance }}
 
 on:
   workflow_dispatch:
@@ -44,3 +46,58 @@ jobs:
           PROJECT: ${{ secrets.GCP_PROJECT_ID }}
           APP_DOMAIN: ${{ vars.APP_DOMAIN }}
         run: ./deploy/gcp/deploy.sh --maintenance "${{ inputs.maintenance }}"
+
+  # Jira (constitution W.10): the RS keys of what main gained since the last live production deploy move to «en-main»
+  # and, when this deploy serves the app (maintenance off), to «produccion» with the Fix Version «MyNet <date>»
+  # (scripts/jira-sync.sh). deploy.sh ends with its smoke check, so a green `deploy` is a deploy that answered.
+  # The range starts at the last live deploy whose sync completed (scripts/jira-deploy-base.sh: its step
+  # «en producción» succeeded; the steps run jira-sync.sh --strict, so a Jira warning fails them and the keys come
+  # again next time) — scripts/jira-deploy-range.sh; none or unusable: only what this release merged. Best effort:
+  # the job is continue-on-error, so a Jira failure never fails or reverts the deploy. Step names are read by
+  # scripts/jira-deploy-base.sh: rename them together.
+  jira:
+    name: Jira
+    needs: deploy
+    if: ${{ needs.deploy.result == 'success' && vars.JIRA_BASE_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
+      JIRA_EMAIL: ${{ vars.JIRA_EMAIL }}
+      JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+      MAINTENANCE: ${{ inputs.maintenance }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: range since the last live deploy
+        run: |
+          set -uo pipefail
+          # Exit 3: the history could not be read. Sync what this release merged, but fail the last step
+          # (JIRA_PARTIAL) so this run never becomes the base and earlier unsynced keys come again next time.
+          partial=0; prev="$(bash scripts/jira-deploy-base.sh "$GITHUB_RUN_ID")" || partial=1
+          echo "JIRA_PARTIAL=$partial" >> "$GITHUB_ENV"
+          range="$(bash scripts/jira-deploy-range.sh "$prev")"
+          echo "previous live deploy: ${prev:-none}; range: ${range:-nothing new}"
+          echo "JIRA_RANGE=$range" >> "$GITHUB_ENV"
+      - name: en main
+        if: env.JIRA_RANGE != ''
+        timeout-minutes: 5
+        run: |
+          bash scripts/jira-sync.sh stage en-main --strict --range "$JIRA_RANGE" --comment "En main y desplegado en GCP. Despliegue: ${RUN_URL}"
+      - name: en producción
+        if: env.JIRA_RANGE != '' && env.MAINTENANCE == 'off'
+        timeout-minutes: 5
+        run: |
+          bash scripts/jira-sync.sh stage produccion --strict --range "$JIRA_RANGE" --comment "Desplegado en producción. Ejecución: ${RUN_URL}"
+          if [ "$JIRA_PARTIAL" = 1 ]; then
+            echo "::warning title=Jira::the previous deploys could not be read: this run is not a sync base."
+            exit 1
+          fi
