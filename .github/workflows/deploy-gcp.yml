@@ -80,7 +80,10 @@ jobs:
       - name: range since the last live deploy
         run: |
           set -uo pipefail
-          prev="$(bash scripts/jira-deploy-base.sh "$GITHUB_RUN_ID")"
+          # Exit 3: the history could not be read. Sync what this release merged, but fail the last step
+          # (JIRA_PARTIAL) so this run never becomes the base and earlier unsynced keys come again next time.
+          partial=0; prev="$(bash scripts/jira-deploy-base.sh "$GITHUB_RUN_ID")" || partial=1
+          echo "JIRA_PARTIAL=$partial" >> "$GITHUB_ENV"
           range="$(bash scripts/jira-deploy-range.sh "$prev")"
           echo "previous live deploy: ${prev:-none}; range: ${range:-nothing new}"
           echo "JIRA_RANGE=$range" >> "$GITHUB_ENV"
@@ -94,3 +97,7 @@ jobs:
         timeout-minutes: 5
         run: |
           bash scripts/jira-sync.sh stage produccion --strict --range "$JIRA_RANGE" --comment "Desplegado en producción. Ejecución: ${RUN_URL}"
+          if [ "$JIRA_PARTIAL" = 1 ]; then
+            echo "::warning title=Jira::the previous deploys could not be read: this run is not a sync base."
+            exit 1
+          fi

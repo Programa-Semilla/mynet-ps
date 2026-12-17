@@ -2,7 +2,7 @@
 # shellcheck disable=SC2015 # «A && ok || ko»: ok never fails
 # Proves scripts/jira-deploy-base.sh with a fake `gh`: the newest live deploy whose «en producción» step succeeded is the
 # base; passed over: this run, a deploy with maintenance=on, one whose Jira step failed or was skipped, one with no Jira
-# job; an API error prints nothing.
+# job; an API error prints nothing and exits 3.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/../jira-deploy-base.sh"
@@ -42,7 +42,7 @@ eq 'a newer one that succeeded wins' "$(bash "$script" 9 2>/dev/null)" "s7"
 runs "9|s9|$OFF"
 eq 'only this run: nothing' "$(bash "$script" 9 2>/dev/null)" ""
 touch "$FIX/fail"
-eq 'gh fails: nothing' "$(bash "$script" 9 2>/dev/null)" ""
-bash "$script" 9 2>&1 >/dev/null | grep -q '::warning' && ok '… with a warning' || ko 'warning missing'
+eq 'gh fails: nothing, exit 3' "$(bash "$script" 9 2>/dev/null; echo "rc=$?")" "rc=3"
+{ bash "$script" 9 2>&1 >/dev/null || true; } | grep -q '::warning' && ok '… with a warning' || ko 'warning missing'
 [ "$fails" = 0 ] || { echo "jira-deploy-base.test: $fails failed"; exit 1; }
 echo "jira-deploy-base.test: all passed"

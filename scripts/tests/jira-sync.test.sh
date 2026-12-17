@@ -191,6 +191,8 @@ check "sin credenciales: advierte, sale 0 y no llama a Jira" '[ "$code" = 0 ] &&
 
 reset; run stage in-progress RS-99 --no-rollup
 check "incidencia inexistente: advierte y sale 0" '[ "$code" = 0 ] && grep -q "RS-99: no se pudo leer (HTTP 404)" <<< "$err"'
+check "--strict: un aviso dentro de una subshell (hijos ilegibles de RS-99, con rollup) también sale 1" \
+  '[ "$("$script" stage in-progress RS-99 --strict > /dev/null 2>&1; echo $?)" = 1 ]'
 
 reset; issue RS-1 "To Do"; touch "$STUB_DIR/http500-RS-1"
 run stage in-progress RS-1 --no-rollup

@@ -32,12 +32,14 @@ PROJECT_KEY="RS"
 VERSION_PREFIX="MyNet"
 ENV_FILE="${JIRA_SYNC_ENV_FILE:-${QA_JIRA_ENV_FILE:-$HOME/.config/jira-programasemilla.env}}"
 
-warned=0 strict=0
-warn() { printf 'jira-sync: %s\n' "$*" >&2; warned=1; }
+strict=0
+# A warning is recorded in a file, not a variable: many warn calls run inside $(…) subshells (Codex review).
+warn_flag="$(mktemp)"; rm -f "$warn_flag"
+warn() { printf 'jira-sync: %s\n' "$*" >&2; : > "$warn_flag"; }
 # Every exit after the options are read goes through here: --strict turns any warning into exit 1.
-finish() { if [ "$strict" = 1 ] && [ "$warned" = 1 ]; then exit 1; fi; exit 0; }
+finish() { local w=0; [ ! -e "$warn_flag" ] || w=1; rm -f "$warn_flag"; if [ "$strict" = 1 ] && [ "$w" = 1 ]; then exit 1; fi; exit 0; }
 usage() { sed -n '3,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
-die() { warn "$*"; exit 2; }
+die() { warn "$*"; rm -f "$warn_flag"; exit 2; }
 
 status_rank() { case "$1" in "To Do") echo 0 ;; "In Progress") echo 1 ;; "In Review") echo 2 ;; Resolved) echo 5 ;; Done) echo 6 ;; Closed) echo 99 ;; *) echo 0 ;; esac; }
 label_rank() { case "$1" in en-develop) echo 3 ;; qa-ok) echo 4 ;; en-main) echo 5 ;; *) echo 0 ;; esac; }  # en-produccion no puntúa: es solo la marca; Done lo decide el estado
@@ -106,7 +108,7 @@ fi
 for tool in curl jq; do command -v "$tool" > /dev/null 2>&1 || { warn "falta $tool: se omite"; finish; }; done
 base_url="${JIRA_BASE_URL%/}"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" "$warn_flag"' EXIT
 chmod 700 "$tmp"
 # Las credenciales van a curl en un archivo privado, nunca en su línea de comandos ni en ninguna salida.
 printf 'header = "Authorization: Basic %s"\n' "$(printf '%s:%s' "$JIRA_EMAIL" "$JIRA_API_TOKEN" | base64 | tr -d '\n')" > "$tmp/auth"

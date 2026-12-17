@@ -5,12 +5,13 @@
 # runs jira-sync.sh --strict, so any Jira warning fails it). A deploy whose sync failed, was skipped (nothing new) or
 # never ran is passed over, so its keys come again with the next deploy (Codex review).
 #   scripts/jira-deploy-base.sh <this run id>   (GITHUB_REPOSITORY, gh with actions: read; prints a sha or nothing)
-# Looks at the newest 20 candidate runs. Any API error prints nothing (the range then falls back to what this release
-# merged) and a ::warning::. Exit code is always 0.
+# Looks at the newest 20 candidate runs. Exit 0: a sha, or nothing when no such deploy exists. Exit 3 on any API error
+# (prints nothing and a ::warning::): the caller then syncs only what this release merged AND must not let this run
+# become a base, or the keys of an earlier unsynced deploy would be skipped for good (Codex review).
 set -uo pipefail
 self="${1:-0}"
 repo="${GITHUB_REPOSITORY:-}"
-none() { echo "::warning title=Jira::$1: syncing only what this release merged." >&2; exit 0; }
+none() { echo "::warning title=Jira::$1: syncing only what this release merged." >&2; exit 3; }
 [ -n "$repo" ] || none "GITHUB_REPOSITORY is empty"
 [[ "$self" =~ ^[0-9]+$ ]] || none "run id «$self» is not a number"
 runs="$(gh api "repos/$repo/actions/workflows/deploy-gcp.yml/runs?branch=main&status=success&per_page=100" \
